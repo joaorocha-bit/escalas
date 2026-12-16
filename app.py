@@ -5,7 +5,6 @@ import calendar
 import pandas as pd
 import requests
 from openpyxl import load_workbook
-from openpyxl.styles.colors import RGBColor
 import streamlit as st
 
 st.set_page_config(page_title="Escalas", layout="wide")
@@ -149,7 +148,6 @@ def _hex_de_cor_openpyxl(color_obj, is_background: bool = False) -> str | None:
     if not hex_base:
         return None
 
-    # Em células de grade, ignora fundo branco puro sem formatação real
     if is_background and hex_base == "FFFFFF":
         return None
 
