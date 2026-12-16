@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 import io
 import calendar
 import pandas as pd
@@ -11,10 +11,9 @@ st.set_page_config(page_title="Escalas", layout="wide")
 SHEET_ID = "14bcU4m3Dn9xCuaF8_PFG4bXopnISSb7wtrZpjEA30L0"
 XLSX_EXPORT_URL = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/export?format=xlsx"
 
-# Coordenadas preferenciais (0-based para DataFrame / 1-based para openpyxl)
+# Coordenadas exatas da planilha (0-based no pandas)
 IDX_COL_COLABORADOR = 0     # Coluna A
 IDX_LINHA_INICIO_COLAB = 6  # Linha 7
-IDX_LINHA_DIA_SEMANA = 4    # Linha 5
 IDX_LINHA_DIA_MES = 5       # Linha 6
 IDX_COL_INICIO_DIAS = 5     # Coluna F
 
@@ -34,6 +33,7 @@ MESES_PT = {
 }
 
 NOMES_MESES_ORDENADOS = [MESES_PT[m] for m in range(1, 13)]
+MAPA_MES_LOWER = {nome.lower(): (num, nome) for num, nome in MESES_PT.items()}
 
 DIAS_SEMANA_PT = {
     0: "Segunda-feira",
@@ -71,12 +71,13 @@ LEGENDAS = {
 def _converter_para_int_dia(valor) -> int | None:
     if valor is None or (isinstance(valor, float) and pd.isna(valor)):
         return None
+    if isinstance(valor, (datetime, date, pd.Timestamp)):
+        return valor.day
     txt = str(valor).strip()
     if not txt:
         return None
     try:
-        num = int(float(txt.replace(",", ".")))
-        return num
+        return int(float(txt.replace(",", ".")))
     except ValueError:
         return None
 
@@ -96,8 +97,9 @@ def _hex_de_cor_openpyxl(color_obj) -> str | None:
 @st.cache_data(ttl=3600)
 def carregar_dados_planilha(url: str):
     """
-    Carrega valores e estilos (fundo/fonte) da planilha a cada 1 hora (ttl=3600).
-    Retorna apenas abas que correspondem aos meses de Janeiro a Dezembro.
+    Atualiza automaticamente a cada 1 hora (ttl=3600).
+    Carrega apenas abas cujo nome é exatamente um mês (Janeiro a Dezembro)
+    e extrai cores em dicionário simples (sem cachear objetos openpyxl).
     """
     resp = requests.get(url, timeout=30)
     resp.raise_for_status()
@@ -108,17 +110,33 @@ def carregar_dados_planilha(url: str):
 
     abas_meses = {}
     for nome_aba in excel_file.sheet_names:
-        nome_limpo = nome_aba.strip()
-        for mes_num, nome_mes in MESES_PT.items():
-            if nome_limpo.lower() == nome_mes.lower() or nome_mes.lower() in nome_limpo.lower():
-                df_raw = excel_file.parse(nome_aba, header=None)
-                ws = wb_estilo[nome_aba]
-                abas_meses[nome_mes] = {
-                    "mes_num": mes_num,
-                    "df_raw": df_raw,
-                    "ws": ws,
-                }
-                break
+        chave = nome_aba.strip().lower()
+        if chave not in MAPA_MES_LOWER:
+            continue
+
+        mes_num, nome_mes = MAPA_MES_LOWER[chave]
+        df_raw = excel_file.parse(nome_aba, header=None)
+        ws = wb_estilo[nome_aba]
+
+        # Extrai cores das células da grade (a partir da Linha 7 e Coluna F)
+        cores = {}
+        max_r = ws.max_row
+        max_c = ws.max_column
+        for r in range(IDX_LINHA_INICIO_COLAB + 1, max_r + 1):
+            for c in range(IDX_COL_INICIO_DIAS + 1, max_c + 1):
+                cell = ws.cell(row=r, column=c)
+                bg_hex = None
+                if cell.fill and cell.fill.fill_type == "solid":
+                    bg_hex = _hex_de_cor_openpyxl(cell.fill.start_color)
+                fg_hex = _hex_de_cor_openpyxl(cell.font.color if cell.font else None)
+                if bg_hex or fg_hex:
+                    cores[(r - 1, c - 1)] = (bg_hex, fg_hex)
+
+        abas_meses[nome_mes] = {
+            "mes_num": mes_num,
+            "df_raw": df_raw,
+            "cores": cores,
+        }
 
     return {mes: abas_meses[mes] for mes in NOMES_MESES_ORDENADOS if mes in abas_meses}
 
@@ -177,101 +195,42 @@ def estilo_celula(valor: str, bg_sheets: str | None, fg_sheets: str | None) -> s
     return " ".join(estilos)
 
 
-def localizar_coordenadas_aba(df_raw: pd.DataFrame, ultimo_dia: int):
-    """
-    Tenta primeiro Linha 6 (idx 5) a partir da Coluna F (idx 5).
-    Se não encontrar dias válidos ali, busca automaticamente nas primeiras 15 linhas.
-    """
-    # 1. Tentativa direta na Linha 6, Coluna F+
-    if df_raw.shape[0] > IDX_LINHA_DIA_MES and df_raw.shape[1] > IDX_COL_INICIO_DIAS:
-        dias_linha6 = [
-            _converter_para_int_dia(df_raw.iloc[IDX_LINHA_DIA_MES, c])
-            for c in range(IDX_COL_INICIO_DIAS, df_raw.shape[1])
-        ]
-        validos_l6 = [d for d in dias_linha6 if d is not None and 1 <= d <= ultimo_dia]
-        if len(validos_l6) >= 20:
-            linha_sem = IDX_LINHA_DIA_SEMANA if IDX_LINHA_DIA_SEMANA < df_raw.shape[0] else max(0, IDX_LINHA_DIA_MES - 1)
-            return IDX_LINHA_DIA_MES, linha_sem, IDX_COL_INICIO_DIAS
+def montar_grade_e_estilos(df_raw: pd.DataFrame, cores: dict, ano: int, mes: int):
+    if df_raw.shape[0] <= IDX_LINHA_INICIO_COLAB or df_raw.shape[1] <= IDX_COL_INICIO_DIAS:
+        return pd.DataFrame(), {}, {}
 
-    # 2. Fallback automático: procura linha com sequência de dias do mês
-    melhor_linha = None
-    melhor_qtd = 0
-    for r_idx in range(min(15, df_raw.shape[0])):
-        vals = [
-            _converter_para_int_dia(df_raw.iloc[r_idx, c])
-            for c in range(1, df_raw.shape[1])
-        ]
-        validos = [d for d in vals if d is not None and 1 <= d <= ultimo_dia]
-        if len(validos) > melhor_qtd:
-            melhor_qtd = len(validos)
-            melhor_linha = r_idx
-
-    if melhor_linha is not None and melhor_qtd >= 15:
-        # Primeira coluna válida nessa linha
-        col_ini = IDX_COL_INICIO_DIAS
-        for c_idx in range(1, df_raw.shape[1]):
-            d = _converter_para_int_dia(df_raw.iloc[melhor_linha, c_idx])
-            if d is not None and 1 <= d <= ultimo_dia:
-                col_ini = c_idx
-                break
-        linha_sem = melhor_linha - 1 if melhor_linha > 0 else melhor_linha
-        return melhor_linha, linha_sem, col_ini
-
-    return None, None, None
-
-
-def montar_grade_e_estilos(df_raw: pd.DataFrame, ws, ano: int, mes: int):
-    ultimo_dia = calendar.monthrange(ano, mes)[1]
-    linha_dias, linha_semana, col_inicio = localizar_coordenadas_aba(df_raw, ultimo_dia)
-
-    if linha_dias is None or col_inicio is None:
-        return pd.DataFrame(), pd.DataFrame(), {}
-
-    # Linha de início dos colaboradores: logo após a linha dos dias (no padrão, linha 7 -> idx 6)
-    linha_ini_colab = max(IDX_LINHA_INICIO_COLAB, linha_dias + 1)
-    if linha_ini_colab >= df_raw.shape[0]:
-        linha_ini_colab = linha_dias + 1
-
+    # Colaboradores: Coluna A (0), Linha 7 em diante (6:)
     colaboradores = []
-    for r_idx in range(linha_ini_colab, df_raw.shape[0]):
-        val_col_a = df_raw.iloc[r_idx, IDX_COL_COLABORADOR]
-        if pd.notna(val_col_a):
-            nome = str(val_col_a).strip()
-            # Ignora linhas de resumo/rodapé comuns se não forem nomes
-            if nome and nome.lower() not in {"total", "resumo", "legenda", "observações", "observacoes"}:
+    for r_idx in range(IDX_LINHA_INICIO_COLAB, df_raw.shape[0]):
+        v = df_raw.iloc[r_idx, IDX_COL_COLABORADOR]
+        if pd.notna(v):
+            nome = str(v).strip()
+            if nome:
                 colaboradores.append((r_idx, nome))
 
     if not colaboradores:
-        return pd.DataFrame(), pd.DataFrame(), {}
+        return pd.DataFrame(), {}, {}
 
     mapa_semanas = calcular_semanas_do_mes(ano, mes)
+    ultimo_dia = calendar.monthrange(ano, mes)[1]
+
     registros = []
     estilos_mapa = {}
 
-    for c_idx in range(col_inicio, df_raw.shape[1]):
-        dia_num = _converter_para_int_dia(df_raw.iloc[linha_dias, c_idx])
+    for c_idx in range(IDX_COL_INICIO_DIAS, df_raw.shape[1]):
+        dia_num = _converter_para_int_dia(df_raw.iloc[IDX_LINHA_DIA_MES, c_idx])
         if dia_num is None or not (1 <= dia_num <= ultimo_dia):
             continue
 
         data_atual = date(ano, mes, dia_num)
         semana_rotulo = mapa_semanas[data_atual]
-
-        raw_dia_sem = df_raw.iloc[linha_semana, c_idx] if linha_semana is not None else None
-        if pd.notna(raw_dia_sem) and str(raw_dia_sem).strip() != "":
-            dia_semana_rotulo = str(raw_dia_sem).strip()
-        else:
-            dia_semana_rotulo = DIAS_SEMANA_PT[data_atual.weekday()]
+        dia_semana_rotulo = DIAS_SEMANA_PT[data_atual.weekday()]
 
         for linha_idx, colab in colaboradores:
             v = df_raw.iloc[linha_idx, c_idx]
             valor = "" if pd.isna(v) else str(v).strip().upper()
 
-            cell = ws.cell(row=linha_idx + 1, column=c_idx + 1)
-            bg_hex = None
-            if cell.fill and cell.fill.fill_type == "solid":
-                bg_hex = _hex_de_cor_openpyxl(cell.fill.start_color)
-            fg_hex = _hex_de_cor_openpyxl(cell.font.color if cell.font else None)
-
+            bg_hex, fg_hex = cores.get((linha_idx, c_idx), (None, None))
             estilos_mapa[(colab, data_atual)] = estilo_celula(valor, bg_hex, fg_hex)
 
             registros.append({
@@ -317,7 +276,7 @@ except Exception as e:
     st.stop()
 
 if not abas_meses:
-    st.warning("Nenhuma aba com nome de mês (Janeiro a Dezembro) foi encontrada na planilha.")
+    st.warning("Nenhuma aba com nome exato de mês (Janeiro a Dezembro) foi encontrada na planilha.")
     st.stop()
 
 hoje = date.today()
@@ -337,7 +296,7 @@ dados_aba = abas_meses[mes_selecionado]
 mes_num = dados_aba["mes_num"]
 
 df_base, estilos_mapa, mapa_semanas = montar_grade_e_estilos(
-    dados_aba["df_raw"], dados_aba["ws"], ano_atual, mes_num
+    dados_aba["df_raw"], dados_aba["cores"], ano_atual, mes_num
 )
 
 if df_base.empty:
@@ -345,7 +304,7 @@ if df_base.empty:
     st.stop()
 
 pessoas_opcoes = sorted(df_base["Colaborador"].unique().tolist())
-dias_semana_opcoes = [DIAS_SEMANA_PT[i] for i in range(7) if i in {d.weekday() for d in df_base["Data"]}]
+dias_semana_opcoes = [DIAS_SEMANA_PT[i] for i in range(7) if DIAS_SEMANA_PT[i] in df_base["Dia da Semana"].unique()]
 dias_mes_opcoes = sorted(df_base["Dia do Mês"].unique().tolist())
 semanas_opcoes = list(dict.fromkeys(df_base["Semana"].tolist()))
 
