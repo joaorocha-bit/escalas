@@ -1,4 +1,5 @@
 from datetime import date, datetime, timedelta
+import html
 import io
 import calendar
 import pandas as pd
@@ -118,7 +119,6 @@ def carregar_dados_planilha(url: str):
         df_raw = excel_file.parse(nome_aba, header=None)
         ws = wb_estilo[nome_aba]
 
-        # Extrai cores das células da grade (a partir da Linha 7 e Coluna F)
         cores = {}
         max_r = ws.max_row
         max_c = ws.max_column
@@ -199,7 +199,6 @@ def montar_grade_e_estilos(df_raw: pd.DataFrame, cores: dict, ano: int, mes: int
     if df_raw.shape[0] <= IDX_LINHA_INICIO_COLAB or df_raw.shape[1] <= IDX_COL_INICIO_DIAS:
         return pd.DataFrame(), {}, {}
 
-    # Colaboradores: Coluna A (0), Linha 7 em diante (6:)
     colaboradores = []
     for r_idx in range(IDX_LINHA_INICIO_COLAB, df_raw.shape[0]):
         v = df_raw.iloc[r_idx, IDX_COL_COLABORADOR]
@@ -245,10 +244,49 @@ def montar_grade_e_estilos(df_raw: pd.DataFrame, cores: dict, ano: int, mes: int
     return pd.DataFrame(registros), estilos_mapa, mapa_semanas
 
 
-# --- ESTILO VISUAL MINIMALISTA ---
+def renderizar_tabela_responsiva(colaboradores, datas_ordenadas, mapa_valores, estilos_mapa) -> str:
+    cabecalhos = ['<th class="col-nome">Colaborador</th>']
+    for d in datas_ordenadas:
+        dia_sem = DIAS_SEMANA_CURTO[d.weekday()]
+        cabecalhos.append(
+            f'<th class="col-dia" title="{d.strftime("%d/%m/%Y")} - {DIAS_SEMANA_PT[d.weekday()]}">'
+            f'<div>{dia_sem}</div><div>{d.day:02d}</div></th>'
+        )
+
+    linhas_html = []
+    for colab in colaboradores:
+        colab_esc = html.escape(colab)
+        celulas = [f'<td class="col-nome" title="{colab_esc}">{colab_esc}</td>']
+        for d in datas_ordenadas:
+            val = str(mapa_valores.get((colab, d), "")).strip()
+            val_esc = html.escape(val)
+            if val.upper() == "T":
+                estilo = "background-color: #d1fae5; color: #065f46; font-weight: 700; text-align: center;"
+            else:
+                estilo = estilos_mapa.get((colab, d), "text-align: center;")
+            celulas.append(f'<td class="col-dia" style="{estilo}" title="{colab_esc} | {d.strftime("%d/%m")}: {val_esc}">{val_esc}</td>')
+        linhas_html.append(f'<tr>{"".join(celulas)}</tr>')
+
+    return (
+        '<div class="escala-wrapper">'
+        '<table class="escala-table">'
+        f'<thead><tr>{"".join(cabecalhos)}</tr></thead>'
+        f'<tbody>{"".join(linhas_html)}</tbody>'
+        '</table>'
+        '</div>'
+    )
+
+
+# --- ESTILO VISUAL MINIMALISTA E RESPONSIVO ---
 st.markdown(
     """
     <style>
+        .block-container {
+            padding-left: 1.2rem;
+            padding-right: 1.2rem;
+            padding-top: 1.5rem;
+            max-width: 100%;
+        }
         .mes-destaque {
             padding: 12px 18px;
             border-radius: 10px;
@@ -263,6 +301,64 @@ st.markdown(
             font-size: 0.9rem;
             color: #475569;
             margin-bottom: 12px;
+        }
+        .escala-wrapper {
+            width: 100%;
+            max-height: 68vh;
+            overflow-y: auto;
+            overflow-x: hidden;
+            border: 1px solid #cbd5e1;
+            border-radius: 8px;
+            background: #ffffff;
+        }
+        .escala-table {
+            width: 100%;
+            border-collapse: collapse;
+            table-layout: fixed;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        }
+        .escala-table thead th {
+            position: sticky;
+            top: 0;
+            z-index: 2;
+            background-color: #f1f5f9;
+            color: #0f172a;
+            border: 1px solid #cbd5e1;
+            padding: 4px 1px;
+            font-size: clamp(8px, 0.7vw, 12px);
+            line-height: 1.15;
+            text-align: center;
+            font-weight: 700;
+        }
+        .escala-table th.col-nome,
+        .escala-table td.col-nome {
+            width: clamp(105px, 12vw, 185px);
+            text-align: left;
+            padding: 5px 6px;
+            font-weight: 700;
+            font-size: clamp(9px, 0.78vw, 13px);
+            color: #0f172a;
+            background-color: #ffffff;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            border: 1px solid #e2e8f0;
+        }
+        .escala-table thead th.col-nome {
+            background-color: #f1f5f9;
+            border: 1px solid #cbd5e1;
+        }
+        .escala-table td.col-dia {
+            border: 1px solid #e2e8f0;
+            padding: 5px 1px;
+            text-align: center;
+            font-size: clamp(8px, 0.68vw, 12px);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .escala-table tbody tr:hover td.col-nome {
+            background-color: #f8fafc;
         }
     </style>
     """,
@@ -345,42 +441,15 @@ else:
     datas_ordenadas = sorted(df_filtrado["Data"].unique().tolist())
     colaboradores_filtrados = list(dict.fromkeys(df_filtrado["Colaborador"].tolist()))
 
-    rotulo_por_data = {
-        d: f"{DIAS_SEMANA_CURTO[d.weekday()]} {d.day:02d}"
-        for d in datas_ordenadas
-    }
-
     mapa_valores = {
         (row["Colaborador"], row["Data"]): row["Escala"]
         for _, row in df_filtrado.iterrows()
     }
 
-    linhas_tabela = []
-    for colab in colaboradores_filtrados:
-        linha_dict = {"Colaborador": colab}
-        for d in datas_ordenadas:
-            linha_dict[rotulo_por_data[d]] = mapa_valores.get((colab, d), "")
-        linhas_tabela.append(linha_dict)
-
-    df_calendario = pd.DataFrame(linhas_tabela)
-
-    def aplicar_estilos(data_df: pd.DataFrame):
-        styles = pd.DataFrame("", index=data_df.index, columns=data_df.columns)
-        for r_idx, row in data_df.iterrows():
-            colab = row["Colaborador"]
-            styles.loc[r_idx, "Colaborador"] = "font-weight: 700; text-align: left;"
-            for d in datas_ordenadas:
-                col_nome = rotulo_por_data[d]
-                val = row[col_nome]
-                estilo_base = estilos_mapa.get((colab, d), "text-align: center;")
-                if str(val).strip().upper() == "T":
-                    styles.loc[r_idx, col_nome] = "background-color: #d1fae5; color: #065f46; font-weight: 700; text-align: center;"
-                else:
-                    styles.loc[r_idx, col_nome] = estilo_base
-        return styles
-
-    styled_df = df_calendario.style.apply(aplicar_estilos, axis=None)
-    st.dataframe(styled_df, use_container_width=True, hide_index=True, height=520)
+    tabela_html = renderizar_tabela_responsiva(
+        colaboradores_filtrados, datas_ordenadas, mapa_valores, estilos_mapa
+    )
+    st.markdown(tabela_html, unsafe_allow_html=True)
 
 with st.expander("Legenda das siglas"):
     cols_leg = st.columns(3)
