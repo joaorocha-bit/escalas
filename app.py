@@ -5,6 +5,7 @@ import calendar
 import pandas as pd
 import requests
 from openpyxl import load_workbook
+from openpyxl.styles.colors import RGBColor
 import streamlit as st
 
 st.set_page_config(page_title="Escalas", layout="wide")
@@ -68,6 +69,29 @@ LEGENDAS = {
     "F": "Falta",
 }
 
+# Paleta padrão de tema (Office / Google Sheets export XLSX)
+THEME_PALETTE = {
+    0: "FFFFFF",  # Fundo claro 1
+    1: "000000",  # Texto escuro 1
+    2: "E7E6E6",  # Fundo claro 2
+    3: "44546A",  # Texto escuro 2
+    4: "4472C4",  # Ênfase 1
+    5: "ED7D31",  # Ênfase 2
+    6: "A5A5A5",  # Ênfase 3
+    7: "FFC000",  # Ênfase 4
+    8: "5B9BD5",  # Ênfase 5
+    9: "70AD47",  # Ênfase 6
+}
+
+# Cores indexadas clássicas do Excel/Sheets
+INDEXED_COLORS = {
+    0: "000000", 1: "FFFFFF", 2: "FF0000", 3: "00FF00", 4: "0000FF", 5: "FFFF00",
+    6: "FF00FF", 7: "00FFFF", 8: "000000", 9: "FFFFFF", 10: "FF0000", 11: "00FF00",
+    12: "0000FF", 13: "FFFF00", 14: "FF00FF", 15: "00FFFF", 16: "800000", 17: "008000",
+    18: "000080", 19: "808000", 20: "800080", 21: "008080", 22: "C0C0C0", 23: "808080",
+    64: "FFFFFF", 65: "000000",
+}
+
 
 def _converter_para_int_dia(valor) -> int | None:
     if valor is None or (isinstance(valor, float) and pd.isna(valor)):
@@ -83,16 +107,62 @@ def _converter_para_int_dia(valor) -> int | None:
         return None
 
 
-def _hex_de_cor_openpyxl(color_obj) -> str | None:
+def _aplicar_tint(hex_rgb: str, tint: float | None) -> str:
+    if tint is None or tint == 0:
+        return hex_rgb.upper()
+    r = int(hex_rgb[0:2], 16)
+    g = int(hex_rgb[2:4], 16)
+    b = int(hex_rgb[4:6], 16)
+
+    def _ajustar_canal(c: int) -> int:
+        if tint < 0:
+            val = c * (1.0 + tint)
+        else:
+            val = c + (255.0 - c) * tint
+        return max(0, min(255, int(round(val))))
+
+    return f"{_ajustar_canal(r):02X}{_ajustar_canal(g):02X}{_ajustar_canal(b):02X}"
+
+
+def _hex_de_cor_openpyxl(color_obj, is_background: bool = False) -> str | None:
     if color_obj is None:
         return None
-    if getattr(color_obj, "type", None) == "rgb" and color_obj.rgb:
-        rgb = str(color_obj.rgb).strip()
+
+    tipo = getattr(color_obj, "type", None)
+    hex_base = None
+
+    if tipo == "rgb" and color_obj.rgb:
+        rgb = str(color_obj.rgb).strip().upper()
         if len(rgb) == 8:
             rgb = rgb[2:]
-        if len(rgb) == 6 and rgb.upper() not in ("000000", "FFFFFF"):
-            return f"#{rgb.upper()}"
-    return None
+        if len(rgb) == 6:
+            hex_base = rgb
+    elif tipo == "theme" and color_obj.theme is not None:
+        base = THEME_PALETTE.get(int(color_obj.theme))
+        if base:
+            hex_base = _aplicar_tint(base, getattr(color_obj, "tint", None))
+    elif tipo == "indexed" and color_obj.indexed is not None:
+        base = INDEXED_COLORS.get(int(color_obj.indexed))
+        if base:
+            hex_base = base
+
+    if not hex_base:
+        return None
+
+    # Em células de grade, ignora fundo branco puro sem formatação real
+    if is_background and hex_base == "FFFFFF":
+        return None
+
+    return f"#{hex_base}"
+
+
+def _cor_legivel_para_fundo(bg_hex: str) -> str:
+    limpo = bg_hex.lstrip("#")
+    r = int(limpo[0:2], 16) / 255.0
+    g = int(limpo[2:4], 16) / 255.0
+    b = int(limpo[4:6], 16) / 255.0
+    luminancia = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    return "#111827" if luminancia > 0.55 else "#FFFFFF"
 
 
 @st.cache_data(ttl=3600)
@@ -100,7 +170,7 @@ def carregar_dados_planilha(url: str):
     """
     Atualiza automaticamente a cada 1 hora (ttl=3600).
     Carrega apenas abas cujo nome é exatamente um mês (Janeiro a Dezembro)
-    e extrai cores em dicionário simples (sem cachear objetos openpyxl).
+    e extrai cores (rgb, theme+tint, indexed) em dicionário simples.
     """
     resp = requests.get(url, timeout=30)
     resp.raise_for_status()
@@ -126,9 +196,9 @@ def carregar_dados_planilha(url: str):
             for c in range(IDX_COL_INICIO_DIAS + 1, max_c + 1):
                 cell = ws.cell(row=r, column=c)
                 bg_hex = None
-                if cell.fill and cell.fill.fill_type == "solid":
-                    bg_hex = _hex_de_cor_openpyxl(cell.fill.start_color)
-                fg_hex = _hex_de_cor_openpyxl(cell.font.color if cell.font else None)
+                if cell.fill and cell.fill.fill_type not in (None, "none"):
+                    bg_hex = _hex_de_cor_openpyxl(cell.fill.start_color, is_background=True)
+                fg_hex = _hex_de_cor_openpyxl(cell.font.color if cell.font else None, is_background=False)
                 if bg_hex or fg_hex:
                     cores[(r - 1, c - 1)] = (bg_hex, fg_hex)
 
@@ -188,10 +258,12 @@ def estilo_celula(valor: str, bg_sheets: str | None, fg_sheets: str | None) -> s
     estilos = ["text-align: center;", "font-weight: 600;"]
     if bg_sheets:
         estilos.append(f"background-color: {bg_sheets};")
-    if fg_sheets:
+        if fg_sheets:
+            estilos.append(f"color: {fg_sheets};")
+        else:
+            estilos.append(f"color: {_cor_legivel_para_fundo(bg_sheets)};")
+    elif fg_sheets:
         estilos.append(f"color: {fg_sheets};")
-    elif bg_sheets:
-        estilos.append("color: #111827;")
     return " ".join(estilos)
 
 
