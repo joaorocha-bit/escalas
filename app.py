@@ -3,19 +3,20 @@ import io
 import calendar
 import pandas as pd
 import requests
+from openpyxl import load_workbook
 import streamlit as st
 
-st.set_page_config(page_title="Visualização de Escalas", layout="wide")
+st.set_page_config(page_title="Escalas", layout="wide")
 
 SHEET_ID = "14bcU4m3Dn9xCuaF8_PFG4bXopnISSb7wtrZpjEA30L0"
 XLSX_EXPORT_URL = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/export?format=xlsx"
 
-# Coordenadas exatas da planilha (0-based no pandas)
-IDX_COL_COLABORADOR = 0   # Coluna A
+# Coordenadas exatas da planilha (0-based para DataFrame / 1-based para openpyxl)
+IDX_COL_COLABORADOR = 0     # Coluna A
 IDX_LINHA_INICIO_COLAB = 6  # Linha 7
-IDX_LINHA_DIA_SEMANA = 4  # Linha 5
-IDX_LINHA_DIA_MES = 5     # Linha 6
-IDX_COL_INICIO_DIAS = 5   # Coluna F
+IDX_LINHA_DIA_SEMANA = 4    # Linha 5
+IDX_LINHA_DIA_MES = 5       # Linha 6
+IDX_COL_INICIO_DIAS = 5     # Coluna F
 
 MESES_PT = {
     1: "Janeiro",
@@ -32,6 +33,8 @@ MESES_PT = {
     12: "Dezembro",
 }
 
+NOMES_MESES_ORDENADOS = [MESES_PT[m] for m in range(1, 13)]
+
 DIAS_SEMANA_PT = {
     0: "Segunda-feira",
     1: "Terça-feira",
@@ -40,6 +43,16 @@ DIAS_SEMANA_PT = {
     4: "Sexta-feira",
     5: "Sábado",
     6: "Domingo",
+}
+
+DIAS_SEMANA_CURTO = {
+    0: "SEG",
+    1: "TER",
+    2: "QUA",
+    3: "QUI",
+    4: "SEX",
+    5: "SÁB",
+    6: "DOM",
 }
 
 LEGENDAS = {
@@ -55,48 +68,53 @@ LEGENDAS = {
 }
 
 
-@st.cache_data(ttl=300)
-def carregar_workbook_xlsx(url: str) -> dict[str, pd.DataFrame]:
+def _hex_de_cor_openpyxl(color_obj) -> str | None:
+    if color_obj is None:
+        return None
+    if getattr(color_obj, "type", None) == "rgb" and color_obj.rgb:
+        rgb = str(color_obj.rgb).strip()
+        if len(rgb) == 8:
+            rgb = rgb[2:]
+        if len(rgb) == 6 and rgb.upper() != "000000":
+            return f"#{rgb.upper()}"
+    return None
+
+
+@st.cache_data(ttl=3600)
+def carregar_dados_planilha(url: str):
+    """
+    Carrega valores e estilos (fundo/fonte) da planilha a cada 1 hora (ttl=3600).
+    Retorna apenas abas que correspondem aos meses de Janeiro a Dezembro.
+    """
     resp = requests.get(url, timeout=30)
     resp.raise_for_status()
-    excel_file = pd.ExcelFile(io.BytesIO(resp.content), engine="openpyxl")
-    return {
-        sheet: excel_file.parse(sheet, header=None)
-        for sheet in excel_file.sheet_names
-    }
+    conteudo = resp.content
 
+    excel_file = pd.ExcelFile(io.BytesIO(conteudo), engine="openpyxl")
+    wb_estilo = load_workbook(io.BytesIO(conteudo), data_only=False)
 
-def encontrar_aba_do_mes(abas: list[str], mes_num: int) -> str:
-    nome_mes = MESES_PT[mes_num].lower()
-    for aba in abas:
-        if nome_mes in aba.strip().lower():
-            return aba
-    for aba in abas:
-        if f"{mes_num:02d}" in aba or str(mes_num) == aba.strip():
-            return aba
-    return abas[0]
+    abas_meses = {}
+    for nome_aba in excel_file.sheet_names:
+        nome_limpo = nome_aba.strip()
+        for mes_num, nome_mes in MESES_PT.items():
+            if nome_limpo.lower() == nome_mes.lower() or nome_mes.lower() in nome_limpo.lower():
+                df_raw = excel_file.parse(nome_aba, header=None)
+                ws = wb_estilo[nome_aba]
+                abas_meses[nome_mes] = {
+                    "mes_num": mes_num,
+                    "df_raw": df_raw,
+                    "ws": ws,
+                }
+                break
 
-
-def extrair_ano_da_aba(nome_aba: str, ano_padrao: int) -> int:
-    for token in nome_aba.replace("/", "-").replace("_", "-").split("-"):
-        t = token.strip()
-        if len(t) == 4 and t.isdigit():
-            return int(t)
-    return ano_padrao
-
-
-def extrair_mes_da_aba(nome_aba: str, mes_padrao: int) -> int:
-    low = nome_aba.strip().lower()
-    for num, nome in MESES_PT.items():
-        if nome.lower() in low:
-            return num
-    return mes_padrao
+    # Ordena de Janeiro a Dezembro
+    return {mes: abas_meses[mes] for mes in NOMES_MESES_ORDENADOS if mes in abas_meses}
 
 
 def calcular_semanas_do_mes(ano: int, mes: int) -> dict[date, str]:
     """
-    Semana 1 começa na primeira segunda-feira do mês e vai até + 6 dias.
-    As semanas seguintes recomeçam no próximo dia após o fim da semana anterior.
+    Semana 1 começa na primeira segunda-feira do mês + 6 dias.
+    Recomeça no próximo dia após o término da semana anterior.
     """
     ultimo_dia = calendar.monthrange(ano, mes)[1]
     inicio_mes = date(ano, mes, 1)
@@ -108,14 +126,15 @@ def calcular_semanas_do_mes(ano: int, mes: int) -> dict[date, str]:
 
     mapa_semana: dict[date, str] = {}
 
-    # Dias anteriores à primeira segunda-feira do mês (se houver)
     if primeira_segunda > inicio_mes:
         d = inicio_mes
         while d < primeira_segunda:
-            mapa_semana[d] = f"Pré-Semana 1 ({inicio_mes.strftime('%d/%m')} a {(primeira_segunda - timedelta(days=1)).strftime('%d/%m')})"
+            mapa_semana[d] = (
+                f"Pré-Semana 1 ({inicio_mes.strftime('%d/%m')} a "
+                f"{(primeira_segunda - timedelta(days=1)).strftime('%d/%m')})"
+            )
             d += timedelta(days=1)
 
-    # Blocos de 7 dias a partir da primeira segunda-feira
     semana_idx = 1
     inicio_bloco = primeira_segunda
     while inicio_bloco <= fim_mes:
@@ -131,11 +150,25 @@ def calcular_semanas_do_mes(ano: int, mes: int) -> dict[date, str]:
     return mapa_semana
 
 
-def montar_tabela_escala(df_raw: pd.DataFrame, ano: int, mes: int) -> pd.DataFrame:
-    if df_raw.shape[0] <= IDX_LINHA_INICIO_COLAB or df_raw.shape[1] <= IDX_COL_INICIO_DIAS:
-        return pd.DataFrame()
+def estilo_celula(valor: str, bg_sheets: str | None, fg_sheets: str | None) -> str:
+    val = (valor or "").strip().upper()
+    if val == "T":
+        return "background-color: #d1fae5; color: #065f46; font-weight: 700; text-align: center;"
 
-    # Colaboradores: Coluna A (0), Linha 7 em diante (6:)
+    estilos = ["text-align: center;", "font-weight: 600;"]
+    if bg_sheets:
+        estilos.append(f"background-color: {bg_sheets};")
+    if fg_sheets:
+        estilos.append(f"color: {fg_sheets};")
+    elif bg_sheets:
+        estilos.append("color: #111827;")
+    return " ".join(estilos)
+
+
+def montar_grade_e_estilos(df_raw: pd.DataFrame, ws, ano: int, mes: int):
+    if df_raw.shape[0] <= IDX_LINHA_INICIO_COLAB or df_raw.shape[1] <= IDX_COL_INICIO_DIAS:
+        return pd.DataFrame(), pd.DataFrame(), {}
+
     colaboradores_serie = (
         df_raw.iloc[IDX_LINHA_INICIO_COLAB:, IDX_COL_COLABORADOR]
         .dropna()
@@ -143,19 +176,19 @@ def montar_tabela_escala(df_raw: pd.DataFrame, ano: int, mes: int) -> pd.DataFra
         .str.strip()
     )
     colaboradores = [c for c in colaboradores_serie.tolist() if c != ""]
-
     if not colaboradores:
-        return pd.DataFrame()
+        return pd.DataFrame(), pd.DataFrame(), {}
 
     mapa_semanas = calcular_semanas_do_mes(ano, mes)
     ultimo_dia = calendar.monthrange(ano, mes)[1]
+
     registros = []
+    estilos_mapa = {}
 
     for c_idx in range(IDX_COL_INICIO_DIAS, df_raw.shape[1]):
         raw_dia = df_raw.iloc[IDX_LINHA_DIA_MES, c_idx]
         if pd.isna(raw_dia):
             continue
-
         try:
             dia_num = int(float(str(raw_dia).strip()))
         except ValueError:
@@ -167,7 +200,6 @@ def montar_tabela_escala(df_raw: pd.DataFrame, ano: int, mes: int) -> pd.DataFra
         data_atual = date(ano, mes, dia_num)
         semana_rotulo = mapa_semanas[data_atual]
 
-        # Prioriza o nome do dia da semana da Linha 5 se preenchido; senão usa o calendário
         raw_dia_sem = df_raw.iloc[IDX_LINHA_DIA_SEMANA, c_idx]
         if pd.notna(raw_dia_sem) and str(raw_dia_sem).strip() != "":
             dia_semana_rotulo = str(raw_dia_sem).strip()
@@ -175,12 +207,21 @@ def montar_tabela_escala(df_raw: pd.DataFrame, ano: int, mes: int) -> pd.DataFra
             dia_semana_rotulo = DIAS_SEMANA_PT[data_atual.weekday()]
 
         for offset_c, colab in enumerate(colaboradores):
-            linha_colab = IDX_LINHA_INICIO_COLAB + offset_c
+            linha_idx = IDX_LINHA_INICIO_COLAB + offset_c
             valor = ""
-            if linha_colab < df_raw.shape[0]:
-                v = df_raw.iloc[linha_colab, c_idx]
+            if linha_idx < df_raw.shape[0]:
+                v = df_raw.iloc[linha_idx, c_idx]
                 if pd.notna(v):
                     valor = str(v).strip().upper()
+
+            # Lê cor de fundo e fonte do openpyxl (índices 1-based)
+            cell = ws.cell(row=linha_idx + 1, column=c_idx + 1)
+            bg_hex = None
+            if cell.fill and cell.fill.fill_type == "solid":
+                bg_hex = _hex_de_cor_openpyxl(cell.fill.start_color)
+            fg_hex = _hex_de_cor_openpyxl(cell.font.color if cell.font else None)
+
+            estilos_mapa[(colab, data_atual)] = estilo_celula(valor, bg_hex, fg_hex)
 
             registros.append({
                 "Colaborador": colab,
@@ -191,82 +232,92 @@ def montar_tabela_escala(df_raw: pd.DataFrame, ano: int, mes: int) -> pd.DataFra
                 "Escala": valor,
             })
 
-    return pd.DataFrame(registros)
+    return pd.DataFrame(registros), estilos_mapa, mapa_semanas
 
 
-# --- INTERFACE ---
-st.title("📅 Visualização de Escalas")
+# --- ESTILO VISUAL MINIMALISTA ---
+st.markdown(
+    """
+    <style>
+        .mes-destaque {
+            padding: 12px 18px;
+            border-radius: 10px;
+            background: linear-gradient(90deg, #eff6ff 0%, #f0fdf4 100%);
+            border-left: 6px solid #2563eb;
+            margin-bottom: 14px;
+            font-size: 1.25rem;
+            font-weight: 700;
+            color: #0f172a;
+        }
+        .subinfo-linha {
+            font-size: 0.9rem;
+            color: #475569;
+            margin-bottom: 12px;
+        }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
 
 try:
-    abas_dict = carregar_workbook_xlsx(XLSX_EXPORT_URL)
+    abas_meses = carregar_dados_planilha(XLSX_EXPORT_URL)
 except Exception as e:
-    st.error(f"Erro ao carregar a planilha do Google Sheets: {e}")
+    st.error(f"Não foi possível carregar a planilha do Google Sheets: {e}")
     st.stop()
 
-nomes_abas = list(abas_dict.keys())
+if not abas_meses:
+    st.warning("Nenhuma aba com nome de mês (Janeiro a Dezembro) foi encontrada na planilha.")
+    st.stop()
+
 hoje = date.today()
 ano_atual = hoje.year
-mes_atual = hoje.month
+mes_atual_nome = MESES_PT[hoje.month]
 
-aba_padrao = encontrar_aba_do_mes(nomes_abas, mes_atual)
+meses_disponiveis = list(abas_meses.keys())
+indice_mes_padrao = meses_disponiveis.index(mes_atual_nome) if mes_atual_nome in meses_disponiveis else 0
 
-if "mostrar_opcoes" not in st.session_state:
-    st.session_state.mostrar_opcoes = True
+# Barra de filtros em linha única (sem botão de esconder nem atualizar)
+f_mes, f_pessoa, f_diasem, f_diames, f_semana = st.columns([1.2, 1.5, 1.4, 1.2, 1.6])
 
-col_btn, col_atualizar = st.columns([2, 1])
-with col_btn:
-    if st.button("⚙️ Abrir / Fechar Opções e Filtros", use_container_width=True):
-        st.session_state.mostrar_opcoes = not st.session_state.mostrar_opcoes
-with col_atualizar:
-    if st.button("🔄 Atualizar Planilha", use_container_width=True):
-        st.cache_data.clear()
-        st.rerun()
+with f_mes:
+    mes_selecionado = st.selectbox("Mês", options=meses_disponiveis, index=indice_mes_padrao)
 
-# Filtro de Mês / Aba (abre automaticamente no mês atual)
-aba_selecionada = st.selectbox(
-    "Mês (Aba)",
-    options=nomes_abas,
-    index=nomes_abas.index(aba_padrao),
+dados_aba = abas_meses[mes_selecionado]
+mes_num = dados_aba["mes_num"]
+
+df_base, estilos_mapa, mapa_semanas = montar_grade_e_estilos(
+    dados_aba["df_raw"], dados_aba["ws"], ano_atual, mes_num
 )
-
-ano_aba = extrair_ano_da_aba(aba_selecionada, ano_atual)
-mes_aba = extrair_mes_da_aba(aba_selecionada, mes_atual)
-
-df_base = montar_tabela_escala(abas_dict[aba_selecionada], ano_aba, mes_aba)
 
 if df_base.empty:
-    st.warning("Não foram encontrados dados válidos de colaboradores ou dias a partir da Coluna F / Linha 6 nesta aba.")
+    st.warning(f"Não há dados válidos de escala em {mes_selecionado}.")
     st.stop()
 
-# Identifica a semana atual se o mês selecionado for o mês/ano atual
-mapa_semanas_aba = calcular_semanas_do_mes(ano_aba, mes_aba)
-semana_atual_rotulo = mapa_semanas_aba.get(hoje) if (ano_aba == ano_atual and mes_aba == mes_atual) else None
-
-st.caption(
-    f"Hoje: **{hoje.strftime('%d/%m/%Y')}**"
-    + (f" | Semana atual: **{semana_atual_rotulo}**" if semana_atual_rotulo else "")
-)
-
 pessoas_opcoes = sorted(df_base["Colaborador"].unique().tolist())
-dias_semana_opcoes = list(dict.fromkeys(df_base["Dia da Semana"].tolist()))
+dias_semana_opcoes = [DIAS_SEMANA_PT[i] for i in range(7) if i in {d.weekday() for d in df_base["Data"]}]
 dias_mes_opcoes = sorted(df_base["Dia do Mês"].unique().tolist())
 semanas_opcoes = list(dict.fromkeys(df_base["Semana"].tolist()))
 
+semana_atual_rotulo = mapa_semanas.get(hoje) if (ano_atual == hoje.year and mes_num == hoje.month) else None
 semana_default = [semana_atual_rotulo] if semana_atual_rotulo in semanas_opcoes else []
 
-if st.session_state.mostrar_opcoes:
-    with st.expander("Filtros (múltipla escolha)", expanded=True):
-        c1, c2, c3, c4 = st.columns(4)
-        with c1:
-            pessoas_sel = st.multiselect("Pessoa (Colaborador)", options=pessoas_opcoes, default=[])
-        with c2:
-            dias_semana_sel = st.multiselect("Dia da Semana", options=dias_semana_opcoes, default=[])
-        with c3:
-            dias_mes_sel = st.multiselect("Dia do Mês", options=dias_mes_opcoes, default=[])
-        with c4:
-            semanas_sel = st.multiselect("Semana", options=semanas_opcoes, default=semana_default)
-else:
-    pessoas_sel, dias_semana_sel, dias_mes_sel, semanas_sel = [], [], [], semana_default
+with f_pessoa:
+    pessoas_sel = st.multiselect("Pessoa", options=pessoas_opcoes, default=[])
+with f_diasem:
+    dias_semana_sel = st.multiselect("Dia da Semana", options=dias_semana_opcoes, default=[])
+with f_diames:
+    dias_mes_sel = st.multiselect("Dia do Mês", options=dias_mes_opcoes, default=[])
+with f_semana:
+    semanas_sel = st.multiselect("Semana", options=semanas_opcoes, default=semana_default)
+
+# Destaque do Mês filtrado
+st.markdown(f'<div class="mes-destaque">🗓️ Mês em exibição: {mes_selecionado} / {ano_atual}</div>', unsafe_allow_html=True)
+
+info_semana_txt = f" | Semana atual: <b>{semana_atual_rotulo}</b>" if semana_atual_rotulo else ""
+st.markdown(
+    f'<div class="subinfo-linha">Hoje: <b>{hoje.strftime("%d/%m/%Y")}</b>{info_semana_txt} · Atualização automática a cada 1 hora</div>',
+    unsafe_allow_html=True,
+)
 
 df_filtrado = df_base.copy()
 if pessoas_sel:
@@ -281,22 +332,53 @@ if semanas_sel:
 if df_filtrado.empty:
     st.info("Nenhum registro encontrado para os filtros selecionados.")
 else:
-    grade = df_filtrado.pivot_table(
-        index="Colaborador",
-        columns="Data",
-        values="Escala",
-        aggfunc=lambda x: " / ".join([item for item in x if item]),
-        fill_value="",
-    )
-    grade.columns = [
-        f"{d.strftime('%d/%m')} ({DIAS_SEMANA_PT[d.weekday()][:3]})"
-        for d in grade.columns
-    ]
-    st.dataframe(grade.reset_index(), use_container_width=True, hide_index=True)
+    # Mantém todos os dias em sequência cronológica
+    datas_ordenadas = sorted(df_filtrado["Data"].unique().tolist())
+    colaboradores_filtrados = list(dict.fromkeys(df_filtrado["Colaborador"].tolist()))
 
-# Legenda das siglas
-with st.expander("📌 Legenda das siglas"):
-    leg_df = pd.DataFrame(
-        [{"Sigla": k, "Descrição": v} for k, v in LEGENDAS.items()]
-    )
-    st.dataframe(leg_df, use_container_width=True, hide_index=True)
+    # Mapeia data -> rótulo de coluna estilo calendário (ex.: "SEG 01")
+    rotulo_por_data = {
+        d: f"{DIAS_SEMANA_CURTO[d.weekday()]} {d.day:02d}"
+        for d in datas_ordenadas
+    }
+
+    mapa_valores = {
+        (row["Colaborador"], row["Data"]): row["Escala"]
+        for _, row in df_filtrado.iterrows()
+    }
+
+    linhas_tabela = []
+    for colab in colaboradores_filtrados:
+        linha_dict = {"Colaborador": colab}
+        for d in datas_ordenadas:
+            linha_dict[rotulo_por_data[d]] = mapa_valores.get((colab, d), "")
+        linhas_tabela.append(linha_dict)
+
+    df_calendario = pd.DataFrame(linhas_tabela)
+
+    def aplicar_estilos(data_df: pd.DataFrame):
+        styles = pd.DataFrame("", index=data_df.index, columns=data_df.columns)
+        for r_idx, row in data_df.iterrows():
+            colab = row["Colaborador"]
+            styles.loc[r_idx, "Colaborador"] = "font-weight: 700; text-align: left;"
+            for d in datas_ordenadas:
+                col_nome = rotulo_por_data[d]
+                val = row[col_nome]
+                estilo_base = estilos_mapa.get((colab, d), "text-align: center;")
+                # Garante verde em 'T' mesmo se houver filtro ou override
+                if str(val).strip().upper() == "T":
+                    styles.loc[r_idx, col_nome] = "background-color: #d1fae5; color: #065f46; font-weight: 700; text-align: center;"
+                else:
+                    styles.loc[r_idx, col_nome] = estilo_base
+        return styles
+
+    styled_df = df_calendario.style.apply(aplicar_estilos, axis=None)
+    st.dataframe(styled_df, use_container_width=True, hide_index=True, height=520)
+
+# Legenda discreta
+with st.expander("Legenda das siglas"):
+    cols_leg = st.columns(3)
+    itens_leg = list(LEGENDAS.items())
+    for idx, (sigla, desc) in enumerate(itens_leg):
+        with cols_leg[idx % 3]:
+            st.markdown(f"**{sigla}** = {desc}")
