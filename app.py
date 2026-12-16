@@ -11,7 +11,7 @@ st.set_page_config(page_title="Escalas", layout="wide")
 SHEET_ID = "14bcU4m3Dn9xCuaF8_PFG4bXopnISSb7wtrZpjEA30L0"
 XLSX_EXPORT_URL = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/export?format=xlsx"
 
-# Coordenadas exatas da planilha (0-based para DataFrame / 1-based para openpyxl)
+# Coordenadas preferenciais (0-based para DataFrame / 1-based para openpyxl)
 IDX_COL_COLABORADOR = 0     # Coluna A
 IDX_LINHA_INICIO_COLAB = 6  # Linha 7
 IDX_LINHA_DIA_SEMANA = 4    # Linha 5
@@ -68,6 +68,19 @@ LEGENDAS = {
 }
 
 
+def _converter_para_int_dia(valor) -> int | None:
+    if valor is None or (isinstance(valor, float) and pd.isna(valor)):
+        return None
+    txt = str(valor).strip()
+    if not txt:
+        return None
+    try:
+        num = int(float(txt.replace(",", ".")))
+        return num
+    except ValueError:
+        return None
+
+
 def _hex_de_cor_openpyxl(color_obj) -> str | None:
     if color_obj is None:
         return None
@@ -75,7 +88,7 @@ def _hex_de_cor_openpyxl(color_obj) -> str | None:
         rgb = str(color_obj.rgb).strip()
         if len(rgb) == 8:
             rgb = rgb[2:]
-        if len(rgb) == 6 and rgb.upper() != "000000":
+        if len(rgb) == 6 and rgb.upper() not in ("000000", "FFFFFF"):
             return f"#{rgb.upper()}"
     return None
 
@@ -107,7 +120,6 @@ def carregar_dados_planilha(url: str):
                 }
                 break
 
-    # Ordena de Janeiro a Dezembro
     return {mes: abas_meses[mes] for mes in NOMES_MESES_ORDENADOS if mes in abas_meses}
 
 
@@ -165,56 +177,95 @@ def estilo_celula(valor: str, bg_sheets: str | None, fg_sheets: str | None) -> s
     return " ".join(estilos)
 
 
+def localizar_coordenadas_aba(df_raw: pd.DataFrame, ultimo_dia: int):
+    """
+    Tenta primeiro Linha 6 (idx 5) a partir da Coluna F (idx 5).
+    Se não encontrar dias válidos ali, busca automaticamente nas primeiras 15 linhas.
+    """
+    # 1. Tentativa direta na Linha 6, Coluna F+
+    if df_raw.shape[0] > IDX_LINHA_DIA_MES and df_raw.shape[1] > IDX_COL_INICIO_DIAS:
+        dias_linha6 = [
+            _converter_para_int_dia(df_raw.iloc[IDX_LINHA_DIA_MES, c])
+            for c in range(IDX_COL_INICIO_DIAS, df_raw.shape[1])
+        ]
+        validos_l6 = [d for d in dias_linha6 if d is not None and 1 <= d <= ultimo_dia]
+        if len(validos_l6) >= 20:
+            linha_sem = IDX_LINHA_DIA_SEMANA if IDX_LINHA_DIA_SEMANA < df_raw.shape[0] else max(0, IDX_LINHA_DIA_MES - 1)
+            return IDX_LINHA_DIA_MES, linha_sem, IDX_COL_INICIO_DIAS
+
+    # 2. Fallback automático: procura linha com sequência de dias do mês
+    melhor_linha = None
+    melhor_qtd = 0
+    for r_idx in range(min(15, df_raw.shape[0])):
+        vals = [
+            _converter_para_int_dia(df_raw.iloc[r_idx, c])
+            for c in range(1, df_raw.shape[1])
+        ]
+        validos = [d for d in vals if d is not None and 1 <= d <= ultimo_dia]
+        if len(validos) > melhor_qtd:
+            melhor_qtd = len(validos)
+            melhor_linha = r_idx
+
+    if melhor_linha is not None and melhor_qtd >= 15:
+        # Primeira coluna válida nessa linha
+        col_ini = IDX_COL_INICIO_DIAS
+        for c_idx in range(1, df_raw.shape[1]):
+            d = _converter_para_int_dia(df_raw.iloc[melhor_linha, c_idx])
+            if d is not None and 1 <= d <= ultimo_dia:
+                col_ini = c_idx
+                break
+        linha_sem = melhor_linha - 1 if melhor_linha > 0 else melhor_linha
+        return melhor_linha, linha_sem, col_ini
+
+    return None, None, None
+
+
 def montar_grade_e_estilos(df_raw: pd.DataFrame, ws, ano: int, mes: int):
-    if df_raw.shape[0] <= IDX_LINHA_INICIO_COLAB or df_raw.shape[1] <= IDX_COL_INICIO_DIAS:
+    ultimo_dia = calendar.monthrange(ano, mes)[1]
+    linha_dias, linha_semana, col_inicio = localizar_coordenadas_aba(df_raw, ultimo_dia)
+
+    if linha_dias is None or col_inicio is None:
         return pd.DataFrame(), pd.DataFrame(), {}
 
-    colaboradores_serie = (
-        df_raw.iloc[IDX_LINHA_INICIO_COLAB:, IDX_COL_COLABORADOR]
-        .dropna()
-        .astype(str)
-        .str.strip()
-    )
-    colaboradores = [c for c in colaboradores_serie.tolist() if c != ""]
+    # Linha de início dos colaboradores: logo após a linha dos dias (no padrão, linha 7 -> idx 6)
+    linha_ini_colab = max(IDX_LINHA_INICIO_COLAB, linha_dias + 1)
+    if linha_ini_colab >= df_raw.shape[0]:
+        linha_ini_colab = linha_dias + 1
+
+    colaboradores = []
+    for r_idx in range(linha_ini_colab, df_raw.shape[0]):
+        val_col_a = df_raw.iloc[r_idx, IDX_COL_COLABORADOR]
+        if pd.notna(val_col_a):
+            nome = str(val_col_a).strip()
+            # Ignora linhas de resumo/rodapé comuns se não forem nomes
+            if nome and nome.lower() not in {"total", "resumo", "legenda", "observações", "observacoes"}:
+                colaboradores.append((r_idx, nome))
+
     if not colaboradores:
         return pd.DataFrame(), pd.DataFrame(), {}
 
     mapa_semanas = calcular_semanas_do_mes(ano, mes)
-    ultimo_dia = calendar.monthrange(ano, mes)[1]
-
     registros = []
     estilos_mapa = {}
 
-    for c_idx in range(IDX_COL_INICIO_DIAS, df_raw.shape[1]):
-        raw_dia = df_raw.iloc[IDX_LINHA_DIA_MES, c_idx]
-        if pd.isna(raw_dia):
-            continue
-        try:
-            dia_num = int(float(str(raw_dia).strip()))
-        except ValueError:
-            continue
-
-        if not (1 <= dia_num <= ultimo_dia):
+    for c_idx in range(col_inicio, df_raw.shape[1]):
+        dia_num = _converter_para_int_dia(df_raw.iloc[linha_dias, c_idx])
+        if dia_num is None or not (1 <= dia_num <= ultimo_dia):
             continue
 
         data_atual = date(ano, mes, dia_num)
         semana_rotulo = mapa_semanas[data_atual]
 
-        raw_dia_sem = df_raw.iloc[IDX_LINHA_DIA_SEMANA, c_idx]
+        raw_dia_sem = df_raw.iloc[linha_semana, c_idx] if linha_semana is not None else None
         if pd.notna(raw_dia_sem) and str(raw_dia_sem).strip() != "":
             dia_semana_rotulo = str(raw_dia_sem).strip()
         else:
             dia_semana_rotulo = DIAS_SEMANA_PT[data_atual.weekday()]
 
-        for offset_c, colab in enumerate(colaboradores):
-            linha_idx = IDX_LINHA_INICIO_COLAB + offset_c
-            valor = ""
-            if linha_idx < df_raw.shape[0]:
-                v = df_raw.iloc[linha_idx, c_idx]
-                if pd.notna(v):
-                    valor = str(v).strip().upper()
+        for linha_idx, colab in colaboradores:
+            v = df_raw.iloc[linha_idx, c_idx]
+            valor = "" if pd.isna(v) else str(v).strip().upper()
 
-            # Lê cor de fundo e fonte do openpyxl (índices 1-based)
             cell = ws.cell(row=linha_idx + 1, column=c_idx + 1)
             bg_hex = None
             if cell.fill and cell.fill.fill_type == "solid":
@@ -276,7 +327,7 @@ mes_atual_nome = MESES_PT[hoje.month]
 meses_disponiveis = list(abas_meses.keys())
 indice_mes_padrao = meses_disponiveis.index(mes_atual_nome) if mes_atual_nome in meses_disponiveis else 0
 
-# Barra de filtros em linha única (sem botão de esconder nem atualizar)
+# Barra de filtros em linha única
 f_mes, f_pessoa, f_diasem, f_diames, f_semana = st.columns([1.2, 1.5, 1.4, 1.2, 1.6])
 
 with f_mes:
@@ -332,11 +383,9 @@ if semanas_sel:
 if df_filtrado.empty:
     st.info("Nenhum registro encontrado para os filtros selecionados.")
 else:
-    # Mantém todos os dias em sequência cronológica
     datas_ordenadas = sorted(df_filtrado["Data"].unique().tolist())
     colaboradores_filtrados = list(dict.fromkeys(df_filtrado["Colaborador"].tolist()))
 
-    # Mapeia data -> rótulo de coluna estilo calendário (ex.: "SEG 01")
     rotulo_por_data = {
         d: f"{DIAS_SEMANA_CURTO[d.weekday()]} {d.day:02d}"
         for d in datas_ordenadas
@@ -365,7 +414,6 @@ else:
                 col_nome = rotulo_por_data[d]
                 val = row[col_nome]
                 estilo_base = estilos_mapa.get((colab, d), "text-align: center;")
-                # Garante verde em 'T' mesmo se houver filtro ou override
                 if str(val).strip().upper() == "T":
                     styles.loc[r_idx, col_nome] = "background-color: #d1fae5; color: #065f46; font-weight: 700; text-align: center;"
                 else:
@@ -375,7 +423,6 @@ else:
     styled_df = df_calendario.style.apply(aplicar_estilos, axis=None)
     st.dataframe(styled_df, use_container_width=True, hide_index=True, height=520)
 
-# Legenda discreta
 with st.expander("Legenda das siglas"):
     cols_leg = st.columns(3)
     itens_leg = list(LEGENDAS.items())
