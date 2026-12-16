@@ -4,7 +4,6 @@ import io
 import calendar
 import pandas as pd
 import requests
-from openpyxl import load_workbook
 import streamlit as st
 
 st.set_page_config(page_title="Escalas", layout="wide")
@@ -68,29 +67,6 @@ LEGENDAS = {
     "F": "Falta",
 }
 
-# Paleta padrão de tema (Office / Google Sheets export XLSX)
-THEME_PALETTE = {
-    0: "FFFFFF",  # Fundo claro 1
-    1: "000000",  # Texto escuro 1
-    2: "E7E6E6",  # Fundo claro 2
-    3: "44546A",  # Texto escuro 2
-    4: "4472C4",  # Ênfase 1
-    5: "ED7D31",  # Ênfase 2
-    6: "A5A5A5",  # Ênfase 3
-    7: "FFC000",  # Ênfase 4
-    8: "5B9BD5",  # Ênfase 5
-    9: "70AD47",  # Ênfase 6
-}
-
-# Cores indexadas clássicas do Excel/Sheets
-INDEXED_COLORS = {
-    0: "000000", 1: "FFFFFF", 2: "FF0000", 3: "00FF00", 4: "0000FF", 5: "FFFF00",
-    6: "FF00FF", 7: "00FFFF", 8: "000000", 9: "FFFFFF", 10: "FF0000", 11: "00FF00",
-    12: "0000FF", 13: "FFFF00", 14: "FF00FF", 15: "00FFFF", 16: "800000", 17: "008000",
-    18: "000080", 19: "808000", 20: "800080", 21: "008080", 22: "C0C0C0", 23: "808080",
-    64: "FFFFFF", 65: "000000",
-}
-
 
 def _converter_para_int_dia(valor) -> int | None:
     if valor is None or (isinstance(valor, float) and pd.isna(valor)):
@@ -106,76 +82,37 @@ def _converter_para_int_dia(valor) -> int | None:
         return None
 
 
-def _aplicar_tint(hex_rgb: str, tint: float | None) -> str:
-    if tint is None or tint == 0:
-        return hex_rgb.upper()
-    r = int(hex_rgb[0:2], 16)
-    g = int(hex_rgb[2:4], 16)
-    b = int(hex_rgb[4:6], 16)
+def estilo_legenda_app(valor: str) -> str:
+    """
+    Define a cor diretamente no app (sem puxar do Google Sheets):
+    - 'T' -> Verde
+    - 'FÉRIAS' / 'FERIAS' -> Laranja
+    - 'DSR' -> Azul
+    - Demais legendas preenchidas -> Vermelho
+    """
+    val = (valor or "").strip().upper()
+    if not val:
+        return "text-align: center;"
 
-    def _ajustar_canal(c: int) -> int:
-        if tint < 0:
-            val = c * (1.0 + tint)
-        else:
-            val = c + (255.0 - c) * tint
-        return max(0, min(255, int(round(val))))
-
-    return f"{_ajustar_canal(r):02X}{_ajustar_canal(g):02X}{_ajustar_canal(b):02X}"
-
-
-def _hex_de_cor_openpyxl(color_obj, is_background: bool = False) -> str | None:
-    if color_obj is None:
-        return None
-
-    tipo = getattr(color_obj, "type", None)
-    hex_base = None
-
-    if tipo == "rgb" and color_obj.rgb:
-        rgb = str(color_obj.rgb).strip().upper()
-        if len(rgb) == 8:
-            rgb = rgb[2:]
-        if len(rgb) == 6:
-            hex_base = rgb
-    elif tipo == "theme" and color_obj.theme is not None:
-        base = THEME_PALETTE.get(int(color_obj.theme))
-        if base:
-            hex_base = _aplicar_tint(base, getattr(color_obj, "tint", None))
-    elif tipo == "indexed" and color_obj.indexed is not None:
-        base = INDEXED_COLORS.get(int(color_obj.indexed))
-        if base:
-            hex_base = base
-
-    if not hex_base:
-        return None
-
-    if is_background and hex_base == "FFFFFF":
-        return None
-
-    return f"#{hex_base}"
-
-
-def _cor_legivel_para_fundo(bg_hex: str) -> str:
-    limpo = bg_hex.lstrip("#")
-    r = int(limpo[0:2], 16) / 255.0
-    g = int(limpo[2:4], 16) / 255.0
-    b = int(limpo[4:6], 16) / 255.0
-    luminancia = 0.2126 * r + 0.7152 * g + 0.0722 * b
-    return "#111827" if luminancia > 0.55 else "#FFFFFF"
+    if val == "T":
+        return "background-color: #d1fae5; color: #065f46; font-weight: 700; text-align: center;"
+    if val in ("FÉRIAS", "FERIAS"):
+        return "background-color: #ffedd5; color: #9a3412; font-weight: 700; text-align: center;"
+    if val == "DSR":
+        return "background-color: #dbeafe; color: #1e40af; font-weight: 700; text-align: center;"
+    return "background-color: #fee2e2; color: #991b1b; font-weight: 700; text-align: center;"
 
 
 @st.cache_data(ttl=3600)
 def carregar_dados_planilha(url: str):
     """
     Atualiza automaticamente a cada 1 hora (ttl=3600).
-    Carrega apenas abas cujo nome é exatamente um mês (Janeiro a Dezembro)
-    e extrai cores (rgb, theme+tint, indexed) em dicionário simples.
+    Carrega apenas abas cujo nome é exatamente um mês (Janeiro a Dezembro).
     """
     resp = requests.get(url, timeout=30)
     resp.raise_for_status()
-    conteudo = resp.content
 
-    excel_file = pd.ExcelFile(io.BytesIO(conteudo), engine="openpyxl")
-    wb_estilo = load_workbook(io.BytesIO(conteudo), data_only=False)
+    excel_file = pd.ExcelFile(io.BytesIO(resp.content), engine="openpyxl")
 
     abas_meses = {}
     for nome_aba in excel_file.sheet_names:
@@ -184,26 +121,9 @@ def carregar_dados_planilha(url: str):
             continue
 
         mes_num, nome_mes = MAPA_MES_LOWER[chave]
-        df_raw = excel_file.parse(nome_aba, header=None)
-        ws = wb_estilo[nome_aba]
-
-        cores = {}
-        max_r = ws.max_row
-        max_c = ws.max_column
-        for r in range(IDX_LINHA_INICIO_COLAB + 1, max_r + 1):
-            for c in range(IDX_COL_INICIO_DIAS + 1, max_c + 1):
-                cell = ws.cell(row=r, column=c)
-                bg_hex = None
-                if cell.fill and cell.fill.fill_type not in (None, "none"):
-                    bg_hex = _hex_de_cor_openpyxl(cell.fill.start_color, is_background=True)
-                fg_hex = _hex_de_cor_openpyxl(cell.font.color if cell.font else None, is_background=False)
-                if bg_hex or fg_hex:
-                    cores[(r - 1, c - 1)] = (bg_hex, fg_hex)
-
         abas_meses[nome_mes] = {
             "mes_num": mes_num,
-            "df_raw": df_raw,
-            "cores": cores,
+            "df_raw": excel_file.parse(nome_aba, header=None),
         }
 
     return {mes: abas_meses[mes] for mes in NOMES_MESES_ORDENADOS if mes in abas_meses}
@@ -248,26 +168,9 @@ def calcular_semanas_do_mes(ano: int, mes: int) -> dict[date, str]:
     return mapa_semana
 
 
-def estilo_celula(valor: str, bg_sheets: str | None, fg_sheets: str | None) -> str:
-    val = (valor or "").strip().upper()
-    if val == "T":
-        return "background-color: #d1fae5; color: #065f46; font-weight: 700; text-align: center;"
-
-    estilos = ["text-align: center;", "font-weight: 600;"]
-    if bg_sheets:
-        estilos.append(f"background-color: {bg_sheets};")
-        if fg_sheets:
-            estilos.append(f"color: {fg_sheets};")
-        else:
-            estilos.append(f"color: {_cor_legivel_para_fundo(bg_sheets)};")
-    elif fg_sheets:
-        estilos.append(f"color: {fg_sheets};")
-    return " ".join(estilos)
-
-
-def montar_grade_e_estilos(df_raw: pd.DataFrame, cores: dict, ano: int, mes: int):
+def montar_grade(df_raw: pd.DataFrame, ano: int, mes: int):
     if df_raw.shape[0] <= IDX_LINHA_INICIO_COLAB or df_raw.shape[1] <= IDX_COL_INICIO_DIAS:
-        return pd.DataFrame(), {}, {}
+        return pd.DataFrame(), {}
 
     colaboradores = []
     for r_idx in range(IDX_LINHA_INICIO_COLAB, df_raw.shape[0]):
@@ -278,13 +181,11 @@ def montar_grade_e_estilos(df_raw: pd.DataFrame, cores: dict, ano: int, mes: int
                 colaboradores.append((r_idx, nome))
 
     if not colaboradores:
-        return pd.DataFrame(), {}, {}
+        return pd.DataFrame(), {}
 
     mapa_semanas = calcular_semanas_do_mes(ano, mes)
     ultimo_dia = calendar.monthrange(ano, mes)[1]
-
     registros = []
-    estilos_mapa = {}
 
     for c_idx in range(IDX_COL_INICIO_DIAS, df_raw.shape[1]):
         dia_num = _converter_para_int_dia(df_raw.iloc[IDX_LINHA_DIA_MES, c_idx])
@@ -299,9 +200,6 @@ def montar_grade_e_estilos(df_raw: pd.DataFrame, cores: dict, ano: int, mes: int
             v = df_raw.iloc[linha_idx, c_idx]
             valor = "" if pd.isna(v) else str(v).strip().upper()
 
-            bg_hex, fg_hex = cores.get((linha_idx, c_idx), (None, None))
-            estilos_mapa[(colab, data_atual)] = estilo_celula(valor, bg_hex, fg_hex)
-
             registros.append({
                 "Colaborador": colab,
                 "Data": data_atual,
@@ -311,10 +209,10 @@ def montar_grade_e_estilos(df_raw: pd.DataFrame, cores: dict, ano: int, mes: int
                 "Escala": valor,
             })
 
-    return pd.DataFrame(registros), estilos_mapa, mapa_semanas
+    return pd.DataFrame(registros), mapa_semanas
 
 
-def renderizar_tabela_responsiva(colaboradores, datas_ordenadas, mapa_valores, estilos_mapa) -> str:
+def renderizar_tabela_responsiva(colaboradores, datas_ordenadas, mapa_valores) -> str:
     cabecalhos = ['<th class="col-nome">Colaborador</th>']
     for d in datas_ordenadas:
         dia_sem = DIAS_SEMANA_CURTO[d.weekday()]
@@ -330,11 +228,10 @@ def renderizar_tabela_responsiva(colaboradores, datas_ordenadas, mapa_valores, e
         for d in datas_ordenadas:
             val = str(mapa_valores.get((colab, d), "")).strip()
             val_esc = html.escape(val)
-            if val.upper() == "T":
-                estilo = "background-color: #d1fae5; color: #065f46; font-weight: 700; text-align: center;"
-            else:
-                estilo = estilos_mapa.get((colab, d), "text-align: center;")
-            celulas.append(f'<td class="col-dia" style="{estilo}" title="{colab_esc} | {d.strftime("%d/%m")}: {val_esc}">{val_esc}</td>')
+            estilo = estilo_legenda_app(val)
+            celulas.append(
+                f'<td class="col-dia" style="{estilo}" title="{colab_esc} | {d.strftime("%d/%m")}: {val_esc}">{val_esc}</td>'
+            )
         linhas_html.append(f'<tr>{"".join(celulas)}</tr>')
 
     return (
@@ -461,9 +358,7 @@ with f_mes:
 dados_aba = abas_meses[mes_selecionado]
 mes_num = dados_aba["mes_num"]
 
-df_base, estilos_mapa, mapa_semanas = montar_grade_e_estilos(
-    dados_aba["df_raw"], dados_aba["cores"], ano_atual, mes_num
-)
+df_base, mapa_semanas = montar_grade(dados_aba["df_raw"], ano_atual, mes_num)
 
 if df_base.empty:
     st.warning(f"Não há dados válidos de escala em {mes_selecionado}.")
@@ -517,7 +412,7 @@ else:
     }
 
     tabela_html = renderizar_tabela_responsiva(
-        colaboradores_filtrados, datas_ordenadas, mapa_valores, estilos_mapa
+        colaboradores_filtrados, datas_ordenadas, mapa_valores
     )
     st.markdown(tabela_html, unsafe_allow_html=True)
 
