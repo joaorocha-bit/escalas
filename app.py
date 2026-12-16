@@ -251,14 +251,21 @@ st.markdown(
         .block-container {
             padding-left: 1.2rem;
             padding-right: 1.2rem;
-            padding-top: 1.5rem;
+            padding-top: 3.2rem;
             max-width: 100%;
+        }
+        div[data-testid="stWidgetLabel"] p {
+            font-size: 0.85rem !important;
+            font-weight: 700 !important;
+            color: #0f172a !important;
+            margin-bottom: 4px !important;
         }
         .mes-destaque {
             padding: 12px 18px;
             border-radius: 10px;
             background: linear-gradient(90deg, #eff6ff 0%, #f0fdf4 100%);
             border-left: 6px solid #2563eb;
+            margin-top: 8px;
             margin-bottom: 14px;
             font-size: 1.25rem;
             font-weight: 700;
@@ -349,7 +356,7 @@ mes_atual_nome = MESES_PT[hoje.month]
 meses_disponiveis = list(abas_meses.keys())
 indice_mes_padrao = meses_disponiveis.index(mes_atual_nome) if mes_atual_nome in meses_disponiveis else 0
 
-# Barra de filtros em linha única
+# Barra de filtros em linha única com rótulos sempre visíveis
 f_mes, f_pessoa, f_diasem, f_diames, f_semana = st.columns([1.2, 1.5, 1.4, 1.2, 1.6])
 
 with f_mes:
@@ -373,13 +380,13 @@ semana_atual_rotulo = mapa_semanas.get(hoje) if (ano_atual == hoje.year and mes_
 semana_default = [semana_atual_rotulo] if semana_atual_rotulo in semanas_opcoes else []
 
 with f_pessoa:
-    pessoas_sel = st.multiselect("Pessoa", options=pessoas_opcoes, default=[])
+    pessoas_sel = st.multiselect("Pessoa", options=pessoas_opcoes, default=[], placeholder="Selecione pessoa(s)")
 with f_diasem:
-    dias_semana_sel = st.multiselect("Dia da Semana", options=dias_semana_opcoes, default=[])
+    dias_semana_sel = st.multiselect("Dia da Semana", options=dias_semana_opcoes, default=[], placeholder="Selecione dia(s) da semana")
 with f_diames:
-    dias_mes_sel = st.multiselect("Dia do Mês", options=dias_mes_opcoes, default=[])
+    dias_mes_sel = st.multiselect("Dia do Mês", options=dias_mes_opcoes, default=[], placeholder="Selecione dia(s) do mês")
 with f_semana:
-    semanas_sel = st.multiselect("Semana", options=semanas_opcoes, default=semana_default)
+    semanas_sel = st.multiselect("Semana", options=semanas_opcoes, default=semana_default, placeholder="Selecione semana(s)")
 
 # Destaque do Mês filtrado
 st.markdown(f'<div class="mes-destaque">🗓️ Mês em exibição: {mes_selecionado} / {ano_atual}</div>', unsafe_allow_html=True)
