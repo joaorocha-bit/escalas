@@ -13,6 +13,8 @@ XLSX_EXPORT_URL = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/export?for
 
 # Coordenadas exatas da planilha (0-based no pandas)
 IDX_COL_COLABORADOR = 0     # Coluna A
+IDX_COL_ENTRADA = 1         # Coluna B
+IDX_COL_SAIDA = 2           # Coluna C
 IDX_LINHA_INICIO_COLAB = 6  # Linha 7
 IDX_LINHA_DIA_MES = 5       # Linha 6
 IDX_COL_INICIO_DIAS = 5     # Coluna F
@@ -80,6 +82,14 @@ def _converter_para_int_dia(valor) -> int | None:
         return int(float(txt.replace(",", ".")))
     except ValueError:
         return None
+
+
+def _formatar_horario(valor) -> str:
+    if valor is None or (isinstance(valor, float) and pd.isna(valor)):
+        return ""
+    if isinstance(valor, datetime):
+        return valor.strftime("%H:%M")
+    return str(valor).strip()
 
 
 def estilo_legenda_app(valor: str) -> str:
@@ -170,18 +180,23 @@ def calcular_semanas_do_mes(ano: int, mes: int) -> dict[date, str]:
 
 def montar_grade(df_raw: pd.DataFrame, ano: int, mes: int):
     if df_raw.shape[0] <= IDX_LINHA_INICIO_COLAB or df_raw.shape[1] <= IDX_COL_INICIO_DIAS:
-        return pd.DataFrame(), {}
+        return pd.DataFrame(), {}, {}
 
     colaboradores = []
+    horarios_por_colab = {}
+
     for r_idx in range(IDX_LINHA_INICIO_COLAB, df_raw.shape[0]):
         v = df_raw.iloc[r_idx, IDX_COL_COLABORADOR]
         if pd.notna(v):
             nome = str(v).strip()
             if nome:
+                entrada = _formatar_horario(df_raw.iloc[r_idx, IDX_COL_ENTRADA]) if df_raw.shape[1] > IDX_COL_ENTRADA else ""
+                saida = _formatar_horario(df_raw.iloc[r_idx, IDX_COL_SAIDA]) if df_raw.shape[1] > IDX_COL_SAIDA else ""
                 colaboradores.append((r_idx, nome))
+                horarios_por_colab[nome] = (entrada, saida)
 
     if not colaboradores:
-        return pd.DataFrame(), {}
+        return pd.DataFrame(), {}, {}
 
     mapa_semanas = calcular_semanas_do_mes(ano, mes)
     ultimo_dia = calendar.monthrange(ano, mes)[1]
@@ -199,9 +214,12 @@ def montar_grade(df_raw: pd.DataFrame, ano: int, mes: int):
         for linha_idx, colab in colaboradores:
             v = df_raw.iloc[linha_idx, c_idx]
             valor = "" if pd.isna(v) else str(v).strip().upper()
+            entrada, saida = horarios_por_colab.get(colab, ("", ""))
 
             registros.append({
                 "Colaborador": colab,
+                "Entrada": entrada,
+                "Saída": saida,
                 "Data": data_atual,
                 "Dia do Mês": dia_num,
                 "Dia da Semana": dia_semana_rotulo,
@@ -209,11 +227,15 @@ def montar_grade(df_raw: pd.DataFrame, ano: int, mes: int):
                 "Escala": valor,
             })
 
-    return pd.DataFrame(registros), mapa_semanas
+    return pd.DataFrame(registros), mapa_semanas, horarios_por_colab
 
 
-def renderizar_tabela_responsiva(colaboradores, datas_ordenadas, mapa_valores) -> str:
-    cabecalhos = ['<th class="col-nome">Colaborador</th>']
+def renderizar_tabela_responsiva(colaboradores, horarios_por_colab, datas_ordenadas, mapa_valores) -> str:
+    cabecalhos = [
+        '<th class="col-nome">Colaborador</th>',
+        '<th class="col-hora">Entrada</th>',
+        '<th class="col-hora">Saída</th>',
+    ]
     for d in datas_ordenadas:
         dia_sem = DIAS_SEMANA_CURTO[d.weekday()]
         cabecalhos.append(
@@ -224,7 +246,15 @@ def renderizar_tabela_responsiva(colaboradores, datas_ordenadas, mapa_valores) -
     linhas_html = []
     for colab in colaboradores:
         colab_esc = html.escape(colab)
-        celulas = [f'<td class="col-nome" title="{colab_esc}">{colab_esc}</td>']
+        entrada, saida = horarios_por_colab.get(colab, ("", ""))
+        entrada_esc = html.escape(entrada)
+        saida_esc = html.escape(saida)
+
+        celulas = [
+            f'<td class="col-nome" title="{colab_esc}">{colab_esc}</td>',
+            f'<td class="col-hora" title="Entrada: {entrada_esc}">{entrada_esc}</td>',
+            f'<td class="col-hora" title="Saída: {saida_esc}">{saida_esc}</td>',
+        ]
         for d in datas_ordenadas:
             val = str(mapa_valores.get((colab, d), "")).strip()
             val_esc = html.escape(val)
@@ -306,11 +336,11 @@ st.markdown(
         }
         .escala-table th.col-nome,
         .escala-table td.col-nome {
-            width: clamp(105px, 12vw, 185px);
+            width: clamp(95px, 11vw, 165px);
             text-align: left;
             padding: 5px 6px;
             font-weight: 700;
-            font-size: clamp(9px, 0.78vw, 13px);
+            font-size: clamp(9px, 0.75vw, 13px);
             color: #0f172a;
             background-color: #ffffff;
             white-space: nowrap;
@@ -318,7 +348,22 @@ st.markdown(
             text-overflow: ellipsis;
             border: 1px solid #e2e8f0;
         }
-        .escala-table thead th.col-nome {
+        .escala-table th.col-hora,
+        .escala-table td.col-hora {
+            width: clamp(36px, 3.4vw, 56px);
+            text-align: center;
+            padding: 5px 2px;
+            font-weight: 600;
+            font-size: clamp(8px, 0.68vw, 11.5px);
+            color: #1e293b;
+            background-color: #f8fafc;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            border: 1px solid #e2e8f0;
+        }
+        .escala-table thead th.col-nome,
+        .escala-table thead th.col-hora {
             background-color: #f1f5f9;
             border: 1px solid #cbd5e1;
         }
@@ -331,8 +376,9 @@ st.markdown(
             overflow: hidden;
             text-overflow: ellipsis;
         }
-        .escala-table tbody tr:hover td.col-nome {
-            background-color: #f8fafc;
+        .escala-table tbody tr:hover td.col-nome,
+        .escala-table tbody tr:hover td.col-hora {
+            background-color: #f1f5f9;
         }
     </style>
     """,
@@ -365,7 +411,7 @@ with f_mes:
 dados_aba = abas_meses[mes_selecionado]
 mes_num = dados_aba["mes_num"]
 
-df_base, mapa_semanas = montar_grade(dados_aba["df_raw"], ano_atual, mes_num)
+df_base, mapa_semanas, horarios_por_colab = montar_grade(dados_aba["df_raw"], ano_atual, mes_num)
 
 if df_base.empty:
     st.warning(f"Não há dados válidos de escala em {mes_selecionado}.")
@@ -419,7 +465,7 @@ else:
     }
 
     tabela_html = renderizar_tabela_responsiva(
-        colaboradores_filtrados, datas_ordenadas, mapa_valores
+        colaboradores_filtrados, horarios_por_colab, datas_ordenadas, mapa_valores
     )
     st.markdown(tabela_html, unsafe_allow_html=True)
 
