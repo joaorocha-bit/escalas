@@ -1,4 +1,4 @@
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 import html
 import io
 import calendar
@@ -12,12 +12,14 @@ SHEET_ID = "14bcU4m3Dn9xCuaF8_PFG4bXopnISSb7wtrZpjEA30L0"
 XLSX_EXPORT_URL = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/export?format=xlsx"
 
 # Coordenadas exatas da planilha (0-based no pandas)
-IDX_COL_COLABORADOR = 0     # Coluna A
-IDX_COL_ENTRADA = 1         # Coluna B
-IDX_COL_SAIDA = 2           # Coluna C
-IDX_LINHA_INICIO_COLAB = 6  # Linha 7
-IDX_LINHA_DIA_MES = 5       # Linha 6
-IDX_COL_INICIO_DIAS = 5     # Coluna F
+IDX_COL_COLABORADOR = 0       # Coluna A
+IDX_COL_ENTRADA = 1           # Coluna B
+IDX_COL_SAIDA = 2             # Coluna C
+IDX_COL_ENTRADA_FINDE = 3     # Coluna D
+IDX_COL_SAIDA_FINDE = 4       # Coluna E
+IDX_LINHA_INICIO_COLAB = 6    # Linha 7
+IDX_LINHA_DIA_MES = 5         # Linha 6
+IDX_COL_INICIO_DIAS = 5       # Coluna F
 
 MESES_PT = {
     1: "Janeiro",
@@ -87,9 +89,20 @@ def _converter_para_int_dia(valor) -> int | None:
 def _formatar_horario(valor) -> str:
     if valor is None or (isinstance(valor, float) and pd.isna(valor)):
         return ""
-    if isinstance(valor, datetime):
+    if isinstance(valor, (datetime, pd.Timestamp)):
         return valor.strftime("%H:%M")
-    return str(valor).strip()
+    if isinstance(valor, time):
+        return valor.strftime("%H:%M")
+    txt = str(valor).strip()
+    if not txt or txt.lower() in ("nan", "nat", "none"):
+        return ""
+    return txt
+
+
+def _mesclar_horarios(h1: str, h2: str) -> str:
+    if h1 and h2:
+        return f"{h1} / {h2}"
+    return h1 or h2 or ""
 
 
 def estilo_legenda_app(valor: str) -> str:
@@ -192,8 +205,14 @@ def montar_grade(df_raw: pd.DataFrame, ano: int, mes: int):
             if nome:
                 entrada = _formatar_horario(df_raw.iloc[r_idx, IDX_COL_ENTRADA]) if df_raw.shape[1] > IDX_COL_ENTRADA else ""
                 saida = _formatar_horario(df_raw.iloc[r_idx, IDX_COL_SAIDA]) if df_raw.shape[1] > IDX_COL_SAIDA else ""
+                entrada_finde = _formatar_horario(df_raw.iloc[r_idx, IDX_COL_ENTRADA_FINDE]) if df_raw.shape[1] > IDX_COL_ENTRADA_FINDE else ""
+                saida_finde = _formatar_horario(df_raw.iloc[r_idx, IDX_COL_SAIDA_FINDE]) if df_raw.shape[1] > IDX_COL_SAIDA_FINDE else ""
+
+                mescla_semana = _mesclar_horarios(entrada, saida)
+                mescla_finde = _mesclar_horarios(entrada_finde, saida_finde)
+
                 colaboradores.append((r_idx, nome))
-                horarios_por_colab[nome] = (entrada, saida)
+                horarios_por_colab[nome] = (mescla_semana, mescla_finde)
 
     if not colaboradores:
         return pd.DataFrame(), {}, {}
@@ -214,12 +233,12 @@ def montar_grade(df_raw: pd.DataFrame, ano: int, mes: int):
         for linha_idx, colab in colaboradores:
             v = df_raw.iloc[linha_idx, c_idx]
             valor = "" if pd.isna(v) else str(v).strip().upper()
-            entrada, saida = horarios_por_colab.get(colab, ("", ""))
+            mescla_semana, mescla_finde = horarios_por_colab.get(colab, ("", ""))
 
             registros.append({
                 "Colaborador": colab,
-                "Entrada": entrada,
-                "Saída": saida,
+                "Entrada e Saída": mescla_semana,
+                "Entra e Saída Finde": mescla_finde,
                 "Data": data_atual,
                 "Dia do Mês": dia_num,
                 "Dia da Semana": dia_semana_rotulo,
@@ -233,8 +252,8 @@ def montar_grade(df_raw: pd.DataFrame, ano: int, mes: int):
 def renderizar_tabela_responsiva(colaboradores, horarios_por_colab, datas_ordenadas, mapa_valores) -> str:
     cabecalhos = [
         '<th class="col-nome">Colaborador</th>',
-        '<th class="col-hora">Entrada</th>',
-        '<th class="col-hora">Saída</th>',
+        '<th class="col-hora" title="Entrada e Saída">Entrada e Saída</th>',
+        '<th class="col-hora" title="Entra e Saída Finde">Entra e Saída Finde</th>',
     ]
     for d in datas_ordenadas:
         dia_sem = DIAS_SEMANA_CURTO[d.weekday()]
@@ -246,14 +265,14 @@ def renderizar_tabela_responsiva(colaboradores, horarios_por_colab, datas_ordena
     linhas_html = []
     for colab in colaboradores:
         colab_esc = html.escape(colab)
-        entrada, saida = horarios_por_colab.get(colab, ("", ""))
-        entrada_esc = html.escape(entrada)
-        saida_esc = html.escape(saida)
+        mescla_semana, mescla_finde = horarios_por_colab.get(colab, ("", ""))
+        semana_esc = html.escape(mescla_semana)
+        finde_esc = html.escape(mescla_finde)
 
         celulas = [
             f'<td class="col-nome" title="{colab_esc}">{colab_esc}</td>',
-            f'<td class="col-hora" title="Entrada: {entrada_esc}">{entrada_esc}</td>',
-            f'<td class="col-hora" title="Saída: {saida_esc}">{saida_esc}</td>',
+            f'<td class="col-hora" title="Entrada e Saída: {semana_esc}">{semana_esc}</td>',
+            f'<td class="col-hora" title="Entra e Saída Finde: {finde_esc}">{finde_esc}</td>',
         ]
         for d in datas_ordenadas:
             val = str(mapa_valores.get((colab, d), "")).strip()
@@ -336,7 +355,7 @@ st.markdown(
         }
         .escala-table th.col-nome,
         .escala-table td.col-nome {
-            width: clamp(95px, 11vw, 165px);
+            width: clamp(92px, 10.5vw, 155px);
             text-align: left;
             padding: 5px 6px;
             font-weight: 700;
@@ -350,11 +369,11 @@ st.markdown(
         }
         .escala-table th.col-hora,
         .escala-table td.col-hora {
-            width: clamp(36px, 3.4vw, 56px);
+            width: clamp(64px, 6.2vw, 96px);
             text-align: center;
-            padding: 5px 2px;
+            padding: 5px 3px;
             font-weight: 600;
-            font-size: clamp(8px, 0.68vw, 11.5px);
+            font-size: clamp(8px, 0.66vw, 11px);
             color: #1e293b;
             background-color: #f8fafc;
             white-space: nowrap;
