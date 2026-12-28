@@ -341,9 +341,9 @@ def _resetar_senha_usuario(matricula_norm: str) -> tuple[bool, str]:
 
 
 # ==============================================================================
-# LEITURA DAS ABAS DO GOOGLE SHEETS
+# LEITURA DAS ABAS DO GOOGLE SHEETS (cache curto de 2 min)
 # ==============================================================================
-@st.cache_data(ttl=600)
+@st.cache_data(ttl=120)
 def _baixar_xlsx_bytes(url: str) -> bytes:
     resp = requests.get(url, timeout=30)
     resp.raise_for_status()
@@ -362,9 +362,9 @@ def _encontrar_nome_aba(sheet_names: list[str], alvos_normalizados: list[str]) -
     return None
 
 
-@st.cache_data(ttl=3600)
+@st.cache_data(ttl=120)
 def carregar_dados_planilha_meses(url: str) -> dict:
-    """Atualiza automaticamente a cada 1 hora (ttl=3600). Lê abas exatas Janeiro..Dezembro."""
+    """Atualiza automaticamente a cada 2 minutos (ttl=120). Lê abas exatas Janeiro..Dezembro."""
     excel_file = pd.ExcelFile(io.BytesIO(_baixar_xlsx_bytes(url)), engine="openpyxl")
     abas_meses = {}
     for nome_aba in excel_file.sheet_names:
@@ -439,7 +439,7 @@ def carregar_aba_login(url: str) -> dict:
     }
 
 
-@st.cache_data(ttl=300)
+@st.cache_data(ttl=120)
 def carregar_abas_guiches(url: str) -> dict:
     excel_file = pd.ExcelFile(io.BytesIO(_baixar_xlsx_bytes(url)), engine="openpyxl")
     aba_cb = _encontrar_nome_aba(excel_file.sheet_names, ["contagem box", "contagem de box", "contagembox"])
@@ -614,7 +614,7 @@ def _parse_contagem_box(df_cb: pd.DataFrame | None) -> dict:
 
 
 # ==============================================================================
-# ESTILO GLOBAL
+# ESTILO GLOBAL (GUICHÊ OCUPADO = VERDE | SEM NINGUÉM = VERMELHO)
 # ==============================================================================
 st.markdown(
     """
@@ -785,7 +785,7 @@ st.markdown(
         .escala-table tbody tr:hover td.col-hora {
             background-color: #f1f5f9;
         }
-        /* KPIs & Visual de Guichês / Boxes */
+        /* KPIs & Visual de Guichês / Boxes (apenas VERDE = ocupado, VERMELHO = sem ninguém) */
         .kpi-grid {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
@@ -850,9 +850,8 @@ st.markdown(
             font-weight: 700;
         }
         .chip-neutro { background: #f1f5f9; color: #334155; }
-        .chip-livre { background: #d1fae5; color: #065f46; }
-        .chip-lotado { background: #fef3c7; color: #92400e; }
-        .chip-excesso { background: #fee2e2; color: #991b1b; }
+        .chip-ocupado { background: #d1fae5; color: #065f46; }
+        .chip-livre { background: #fee2e2; color: #991b1b; }
         .box-grid {
             display: grid;
             grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
@@ -867,36 +866,28 @@ st.markdown(
             flex-direction: column;
             justify-content: space-between;
         }
-        .box-tile.livre {
-            background: #ecfdf5;
-            border-color: #6ee7b7;
-        }
         .box-tile.ocupado {
-            background: #eff6ff;
-            border-color: #60a5fa;
+            background: #ecfdf5;
+            border-color: #10b981;
         }
-        .box-tile.lotado {
-            background: #fffbeb;
-            border-color: #f59e0b;
+        .box-tile.ocupado.excesso-borda {
+            border: 2px dashed #059669;
         }
-        .box-tile.excedente {
+        .box-tile.livre {
             background: #fef2f2;
-            border: 2px dashed #ef4444;
+            border-color: #ef4444;
         }
         .box-num {
             font-size: 0.72rem;
             font-weight: 800;
             text-transform: uppercase;
             letter-spacing: 0.03em;
-            color: #475569;
             display: flex;
             justify-content: space-between;
             align-items: center;
         }
-        .box-tile.excedente .box-num { color: #b91c1c; }
-        .box-tile.livre .box-num { color: #047857; }
-        .box-tile.ocupado .box-num { color: #1d4ed8; }
-        .box-tile.lotado .box-num { color: #b45309; }
+        .box-tile.ocupado .box-num { color: #065f46; }
+        .box-tile.livre .box-num { color: #991b1b; }
         .box-colab {
             font-size: 0.82rem;
             font-weight: 700;
@@ -906,9 +897,11 @@ st.markdown(
             overflow: hidden;
             text-overflow: ellipsis;
         }
+        .box-tile.ocupado .box-colab { color: #064e3b; }
+        .box-tile.livre .box-colab { color: #991b1b; }
         .box-hora {
             font-size: 0.7rem;
-            color: #475569;
+            color: #334155;
             margin-top: 2px;
         }
         .heat-wrap {
@@ -948,14 +941,12 @@ st.markdown(
             text-overflow: ellipsis;
         }
         .heat-table th.h-sel {
-            background: #dbeafe;
-            color: #1e3a8a;
+            background: #e2e8f0;
+            color: #0f172a;
         }
-        .hc-zero { background: #f8fafc; color: #94a3b8; }
-        .hc-livre { background: #d1fae5; color: #065f46; font-weight: 700; }
-        .hc-lotado { background: #fef3c7; color: #92400e; font-weight: 800; }
-        .hc-excesso { background: #fecaca; color: #991b1b; font-weight: 800; }
-        .hc-sel { box-shadow: inset 0 0 0 2px #2563eb; }
+        .hc-ocupado { background: #d1fae5; color: #065f46; font-weight: 800; }
+        .hc-livre { background: #fee2e2; color: #991b1b; font-weight: 700; }
+        .hc-sel { box-shadow: inset 0 0 0 2px #0f172a; }
     </style>
     """,
     unsafe_allow_html=True,
@@ -1375,7 +1366,7 @@ def render_tela_escala():
 
     is_admin = auth["role"] == "admin"
 
-    t1, t2, t3 = st.columns([1.2, 4.5, 1.0])
+    t1, t2, t3, t4 = st.columns([1.2, 3.3, 1.4, 1.0])
     with t1:
         if st.button("⬅️ Início", use_container_width=True):
             _ir_para("inicio")
@@ -1385,6 +1376,13 @@ def render_tela_escala():
         else:
             st.markdown(f'<span class="user-pill">👤 Colaborador: {html.escape(auth["nome"])}</span>', unsafe_allow_html=True)
     with t3:
+        if st.button("🔄 Atualizar dados", use_container_width=True, key="btn_refresh_escala"):
+            _baixar_xlsx_bytes.clear()
+            carregar_dados_planilha_meses.clear()
+            carregar_abas_guiches.clear()
+            carregar_aba_login.clear()
+            st.rerun()
+    with t4:
         if st.button("🚪 Sair", use_container_width=True):
             _sair()
 
@@ -1461,7 +1459,7 @@ def render_tela_escala():
 
     info_semana_txt = f" | Semana atual: <b>{semana_atual_rotulo}</b>" if semana_atual_rotulo else ""
     st.markdown(
-        f'<div class="subinfo-linha">Hoje: <b>{hoje.strftime("%d/%m/%Y")}</b>{info_semana_txt} · Atualização automática a cada 1 hora</div>',
+        f'<div class="subinfo-linha">Hoje: <b>{hoje.strftime("%d/%m/%Y")}</b>{info_semana_txt} · Atualização automática a cada 2 minutos</div>',
         unsafe_allow_html=True,
     )
 
@@ -1539,7 +1537,7 @@ def render_tela_escala():
 
 
 # ==============================================================================
-# TELA 4: OCUPAÇÃO GUICHÊS (lógica exata de Contagem Box + Escala Mensal/Dia)
+# TELA 4: OCUPAÇÃO GUICHÊS (VERDE = OCUPADO | VERMELHO = SEM NINGUÉM)
 # ==============================================================================
 def _render_cards_boxes_setor(
     local: str,
@@ -1552,11 +1550,11 @@ def _render_cards_boxes_setor(
     dif = qtd_occ - qtd_box if excesso_qtd is None else excesso_qtd
 
     if dif > 0:
-        chip_cls, chip_txt = "chip-excesso", f"Faltam {dif} box(es) (+{dif})"
+        chip_cls, chip_txt = "chip-ocupado", f"Faltam {dif} box(es) (+{dif})"
     elif dif == 0:
-        chip_cls, chip_txt = "chip-lotado", "100% ocupado (Dif: 0)"
+        chip_cls, chip_txt = "chip-ocupado", "Todos ocupados (Dif: 0)"
     else:
-        chip_cls, chip_txt = "chip-livre", f"{abs(dif)} livre(s) (Dif: {dif})"
+        chip_cls, chip_txt = "chip-livre", f"{abs(dif)} sem ninguém (Dif: {dif})"
 
     extra_sub = f'<span class="stat-chip chip-neutro">{html.escape(sub_rotulo)}</span>' if sub_rotulo else ""
 
@@ -1566,39 +1564,35 @@ def _render_cards_boxes_setor(
         box_label = f"Box {idx + 1:02d}"
         if idx < qtd_occ:
             p = ocupantes[idx]
-            tile_cls = "lotado" if dif == 0 else ("excedente" if dif > 0 else "ocupado")
-            # Para ocupação dentro do limite quando há excesso, destaca como ocupado (amarelo)
-            if dif > 0:
-                tile_cls = "lotado"
             nome_esc = html.escape(p["colab"])
             hr_esc = html.escape(f"{p['entrada']} - {p['saida']}")
             tip = html.escape(f"{local} | {box_label}: {p['colab']} ({p['entrada']} - {p['saida']})")
             tiles.append(
-                f'<div class="box-tile {tile_cls}" title="{tip}">'
+                f'<div class="box-tile ocupado" title="{tip}">'
                 f'<div class="box-num"><span>🖥️ {box_label}</span><span>OCUPADO</span></div>'
                 f'<div class="box-colab">{nome_esc}</div>'
                 f'<div class="box-hora">{hr_esc}</div>'
                 f'</div>'
             )
         else:
-            tip = html.escape(f"{local} | {box_label}: Livre")
+            tip = html.escape(f"{local} | {box_label}: Sem ninguém")
             tiles.append(
                 f'<div class="box-tile livre" title="{tip}">'
-                f'<div class="box-num"><span>🖥️ {box_label}</span><span>LIVRE</span></div>'
-                f'<div class="box-colab" style="color:#047857;">Disponível</div>'
+                f'<div class="box-num"><span>🖥️ {box_label}</span><span>SEM NINGUÉM</span></div>'
+                f'<div class="box-colab">Livre</div>'
                 f'<div class="box-hora">Sem ocupação</div>'
                 f'</div>'
             )
 
-    # Colaboradores excedentes além dos boxes físicos
+    # Colaboradores excedentes além dos boxes físicos (verde tracejado para manter apenas verde/vermelho)
     if qtd_occ > qtd_box:
         for extra_idx, p in enumerate(ocupantes[qtd_box:], start=1):
             nome_esc = html.escape(p["colab"])
             hr_esc = html.escape(f"{p['entrada']} - {p['saida']}")
             tip = html.escape(f"SEM BOX! {local}: {p['colab']} ({p['entrada']} - {p['saida']})")
             tiles.append(
-                f'<div class="box-tile excedente" title="{tip}">'
-                f'<div class="box-num"><span>⚠️ Sem Box {extra_idx:02d}</span><span>EXCESSO</span></div>'
+                f'<div class="box-tile ocupado excesso-borda" title="{tip}">'
+                f'<div class="box-num"><span>Sem Box {extra_idx:02d}</span><span>OCUPADO</span></div>'
                 f'<div class="box-colab">{nome_esc}</div>'
                 f'<div class="box-hora">{hr_esc}</div>'
                 f'</div>'
@@ -1621,12 +1615,18 @@ def _render_cards_boxes_setor(
 
 
 def render_tela_guiches():
-    t1, t2 = st.columns([1.2, 5.5])
+    t1, t2, t3 = st.columns([1.2, 4.1, 1.4])
     with t1:
         if st.button("⬅️ Início", use_container_width=True):
             _ir_para("inicio")
     with t2:
         st.markdown("### 🖥️ Ocupação de Guichês / Boxes")
+    with t3:
+        if st.button("🔄 Atualizar dados", use_container_width=True, key="btn_refresh_guiches"):
+            _baixar_xlsx_bytes.clear()
+            carregar_dados_planilha_meses.clear()
+            carregar_abas_guiches.clear()
+            st.rerun()
 
     try:
         abas_meses = carregar_dados_planilha_meses(XLSX_EXPORT_URL)
@@ -1649,7 +1649,6 @@ def render_tela_guiches():
     meses_disp = list(abas_meses.keys())
     hoje = date.today()
 
-    # Mês padrão: mês configurado na Contagem Box (ou mês atual)
     if info_cb["mes_default"] in meses_disp:
         idx_mes_padrao = meses_disp.index(info_cb["mes_default"])
     elif MESES_PT[hoje.month] in meses_disp:
@@ -1670,7 +1669,6 @@ def render_tela_guiches():
         return
 
     dias_disp = sorted(df_mes["Dia do Mês"].unique().tolist())
-    # Dia padrão: se hoje está no mesmo ano/mês da planilha usa hoje; senão usa o Dia da Contagem Box
     if ano_planilha == hoje.year and mes_num == hoje.month and hoje.day in dias_disp:
         dia_def = hoje.day
     elif info_cb["dia_default"] in dias_disp:
@@ -1710,7 +1708,6 @@ def render_tela_guiches():
             key=f"g_finde_{mes_sel}_{dia_sel}",
         )
 
-    # Filtros específicos do modo selecionado
     hora_sel_min = MAPA_ROTULO_PARA_MIN[info_cb["hora_unica_default"]]
     ini_sel_min = MAPA_ROTULO_PARA_MIN[info_cb["hora_ini_default"]]
     fim_sel_min = MAPA_ROTULO_PARA_MIN[info_cb["hora_fim_default"]]
@@ -1769,7 +1766,7 @@ def render_tela_guiches():
 
     else:  # Por Turno
         opcoes_turno = ["Todos"] + turnos_disp
-        idx_t_def = opcoes_turno.index(info_cb["turno_default"]) if info_cb["turno_default"] in opcoes_turno else 1 if len(opcoes_turno) > 1 else 0
+        idx_t_def = opcoes_turno.index(info_cb["turno_default"]) if info_cb["turno_default"] in opcoes_turno else (1 if len(opcoes_turno) > 1 else 0)
         f1, f2 = st.columns([1.6, 3.0])
         with f1:
             turno_sel = st.selectbox("Turno", options=opcoes_turno, index=idx_t_def, key="g_turno")
@@ -1778,16 +1775,16 @@ def render_tela_guiches():
         subtitulo_periodo = f"Turno: {turno_sel}"
 
     setores_ativos = setores_sel if setores_sel else setores_box
+    mapa_local_norm = {_normalizar_texto(loc): loc for loc in setores_box}
 
     # Filtra quem trabalha ("T") no dia escolhido
     df_dia = df_mes[df_mes["Dia do Mês"] == dia_sel].copy()
     df_trab = df_dia[df_dia["Escala"] == "T"].copy()
 
-    # Prepara registros ativos com horário no eixo 05:00..04:00
     trabalhadores = []
     for _, row in df_trab.iterrows():
-        ent_txt = (row["Entrada Finde"] if (usar_horario_finde and row["Entrada Finde"]) else row["Entrada"])
-        sai_txt = (row["Saída Finde"] if (usar_horario_finde and row["Saída Finde"]) else row["Saída"])
+        ent_txt = row["Entrada Finde"] if (usar_horario_finde and row["Entrada Finde"]) else row["Entrada"]
+        sai_txt = row["Saída Finde"] if (usar_horario_finde and row["Saída Finde"]) else row["Saída"]
         par = _intervalo_no_eixo(ent_txt, sai_txt)
         trabalhadores.append({
             "colab": row["Colaborador"],
@@ -1799,18 +1796,18 @@ def render_tela_guiches():
             "sai_min": par[1] if par else None,
         })
 
-    # Matriz horária completa 05:00..04:00 por setor (para KPIs, intervalo e heatmap)
+    # Matriz horária completa 05:00..04:00 por setor (comparação normalizada)
     matriz_por_setor: dict[str, dict[int, list[dict]]] = {
         loc: {h_min: [] for _, h_min, _ in HORAS_EIXO} for loc in setores_box
     }
     for p in trabalhadores:
-        if p["local"] not in matriz_por_setor or p["ent_min"] is None or p["sai_min"] is None:
+        loc_canon = mapa_local_norm.get(_normalizar_texto(p["local"]))
+        if loc_canon is None or p["ent_min"] is None or p["sai_min"] is None:
             continue
         for _, h_min, _ in HORAS_EIXO:
             if _trabalha_na_hora(p["ent_min"], p["sai_min"], h_min):
-                matriz_por_setor[p["local"]][h_min].append(p)
+                matriz_por_setor[loc_canon][h_min].append(p)
 
-    # Calcula resumo por setor conforme o modo
     linhas_resumo = []
     dados_cards = []
     total_boxes = sum(capacidades[loc] for loc in setores_ativos)
@@ -1834,7 +1831,7 @@ def render_tela_guiches():
                 "Qtd Box": cap,
                 "Qtd": int(qtd),
                 "Dif Qtd Box": int(dif),
-                "Status": f"Faltam {int(dif)}" if dif > 0 else ("Lotado" if dif == 0 else f"{int(abs(dif))} livre(s)"),
+                "Status": f"Faltam {int(dif)}" if dif > 0 else ("Todos ocupados" if dif == 0 else f"{int(abs(dif))} sem ninguém"),
             })
             dados_cards.append((loc, cap, ocup, int(dif), f"Horário: {subtitulo_periodo}"))
 
@@ -1842,7 +1839,7 @@ def render_tela_guiches():
             horas_janela = [(h_min, rot) for _, h_min, rot in HORAS_EIXO if ini_sel_min <= h_min <= fim_sel_min]
             contagens = [(len(matriz_por_setor[loc][hm]), rot, hm) for hm, rot in horas_janela]
             media = sum(c for c, _, _ in contagens) / len(contagens) if contagens else 0.0
-            media_arr = int(round(media))
+            media_arr = int(media + 0.5)  # 0,5 arredonda para 1 (igual Google Sheets)
             pico_qtd, pico_rot, pico_hm = max(contagens, key=lambda x: x[0]) if contagens else (0, "-", ini_sel_min)
             dif_media = media_arr - cap
             dif_pico = pico_qtd - cap
@@ -1860,14 +1857,13 @@ def render_tela_guiches():
                 "Pico Qtd": f"{pico_qtd} ({pico_rot})",
                 "Dif (Média)": dif_media,
                 "Dif (Pico)": dif_pico,
-                "Status": f"Faltam {dif_media} na média" if dif_media > 0 else ("Lotado na média" if dif_media == 0 else f"{abs(dif_media)} livre(s) na média"),
+                "Status": f"Faltam {dif_media} na média" if dif_media > 0 else ("Todos ocupados na média" if dif_media == 0 else f"{abs(dif_media)} sem ninguém na média"),
             })
 
             if criterio_intervalo.startswith("Pico"):
                 ocup_card = sorted(matriz_por_setor[loc][pico_hm], key=lambda x: (x["ent_min"] or 0, x["colab"]))
                 dados_cards.append((loc, cap, ocup_card, dif_pico, f"Pico às {pico_rot} · Média: {_formatar_num_pt(media)}"))
             else:
-                # Mostra as pessoas mais presentes no intervalo em quantidade igual à média arredondada
                 todos_unicos = {}
                 for _, _, hm in contagens:
                     for p in matriz_por_setor[loc][hm]:
@@ -1878,7 +1874,11 @@ def render_tela_guiches():
 
         else:  # Por Turno
             ocup = sorted(
-                [p for p in trabalhadores if p["local"] == loc and (turno_sel == "Todos" or p["turno"] == turno_sel)],
+                [
+                    p for p in trabalhadores
+                    if mapa_local_norm.get(_normalizar_texto(p["local"])) == loc
+                    and (turno_sel == "Todos" or p["turno"] == turno_sel)
+                ],
                 key=lambda x: (x["ent_min"] or 0, x["colab"]),
             )
             qtd = len(ocup)
@@ -1893,7 +1893,7 @@ def render_tela_guiches():
                 "Qtd Box": cap,
                 "Qtd": qtd,
                 "Dif Qtd Box": dif,
-                "Status": f"Faltam {dif}" if dif > 0 else ("Lotado" if dif == 0 else f"{abs(dif)} livre(s)"),
+                "Status": f"Faltam {dif}" if dif > 0 else ("Todos ocupados" if dif == 0 else f"{abs(dif)} sem ninguém"),
             })
             dados_cards.append((loc, cap, ocup, dif, subtitulo_periodo))
 
@@ -1901,9 +1901,9 @@ def render_tela_guiches():
     st.markdown(
         '<div class="kpi-grid">'
         f'<div class="kpi-card"><div class="kpi-val">{total_boxes}</div><div class="kpi-lbl">Boxes Disponíveis</div></div>'
-        f'<div class="kpi-card"><div class="kpi-val" style="color:#1d4ed8;">{_formatar_num_pt(soma_alocados)}</div><div class="kpi-lbl">{"Média Alocada" if modo_visao == "Por Intervalo de Hora" else "Colaboradores (T)"}</div></div>'
-        f'<div class="kpi-card"><div class="kpi-val" style="color:#047857;">{total_livres}</div><div class="kpi-lbl">Boxes Livres</div></div>'
-        f'<div class="kpi-card"><div class="kpi-val" style="color:{"#b91c1c" if total_faltantes > 0 else "#475569"};">{total_faltantes}</div><div class="kpi-lbl">Excedente (Sem Box)</div></div>'
+        f'<div class="kpi-card"><div class="kpi-val" style="color:#065f46;">{_formatar_num_pt(soma_alocados)}</div><div class="kpi-lbl">{"Média Ocupados" if modo_visao == "Por Intervalo de Hora" else "Ocupados (T)"}</div></div>'
+        f'<div class="kpi-card"><div class="kpi-val" style="color:#991b1b;">{total_livres}</div><div class="kpi-lbl">Sem Ninguém</div></div>'
+        f'<div class="kpi-card"><div class="kpi-val" style="color:#0f172a;">{total_faltantes}</div><div class="kpi-lbl">Excedente (Sem Box)</div></div>'
         f'<div class="kpi-card"><div class="kpi-val" style="color:#0f172a;">{len(trabalhadores)}</div><div class="kpi-lbl">Total Trabalhando no Dia</div></div>'
         '</div>',
         unsafe_allow_html=True,
@@ -1912,6 +1912,7 @@ def render_tela_guiches():
     st.markdown(
         f"#### Visualização dos Guichês — {mes_sel} / {ano_planilha} · Dia {dia_sel:02d} ({DIAS_SEMANA_PT[dt_sel.weekday()]}) · {subtitulo_periodo}"
     )
+    st.caption("Verde: guichê ocupado · Vermelho: guichê sem ninguém. Atualização automática a cada 2 minutos.")
 
     # --- CARDS VISUAIS DE BOXES POR SETOR ---
     for loc, cap, ocup, exc_val, sub_r in dados_cards:
@@ -1921,10 +1922,24 @@ def render_tela_guiches():
     fora_box = sorted(
         [
             p for p in trabalhadores
-            if p["local"] not in capacidades and (
-                modo_visao == "Por Turno" and (turno_sel == "Todos" or p["turno"] == turno_sel)
-                or modo_visao == "Por Hora" and p["ent_min"] is not None and _trabalha_na_hora(p["ent_min"], p["sai_min"], hora_sel_min)
-                or modo_visao == "Por Intervalo de Hora" and p["ent_min"] is not None and any(_trabalha_na_hora(p["ent_min"], p["sai_min"], hm) for _, hm, _ in HORAS_EIXO if ini_sel_min <= hm <= fim_sel_min)
+            if _normalizar_texto(p["local"]) not in mapa_local_norm and (
+                (modo_visao == "Por Turno" and (turno_sel == "Todos" or p["turno"] == turno_sel))
+                or (
+                    modo_visao == "Por Hora"
+                    and p["ent_min"] is not None
+                    and p["sai_min"] is not None
+                    and _trabalha_na_hora(p["ent_min"], p["sai_min"], hora_sel_min)
+                )
+                or (
+                    modo_visao == "Por Intervalo de Hora"
+                    and p["ent_min"] is not None
+                    and p["sai_min"] is not None
+                    and any(
+                        _trabalha_na_hora(p["ent_min"], p["sai_min"], hm)
+                        for _, hm, _ in HORAS_EIXO
+                        if ini_sel_min <= hm <= fim_sel_min
+                    )
+                )
             )
         ],
         key=lambda x: (x["local"], x["ent_min"] or 0, x["colab"]),
@@ -1936,13 +1951,13 @@ def render_tela_guiches():
         partes_txt = " · ".join([f"**{loc}**: {', '.join(lista)}" for loc, lista in agrup.items()])
         st.info(f"ℹ️ Colaboradores em setores fora da lista de boxes da **Contagem Box** neste período: {partes_txt}")
 
-    # --- TABELA RESUMO (espelho de Contagem Box) ---
+    # --- TABELA RESUMO ---
     st.markdown("#### Resumo Comparativo (estilo Contagem Box)")
     st.dataframe(pd.DataFrame(linhas_resumo), use_container_width=True, hide_index=True)
 
     # --- MAPA DE CALOR 24H (05:00 -> 04:00) ---
     st.markdown("#### Ocupação Hora a Hora do Dia (05:00 às 04:00)")
-    st.caption("Verde: boxes livres · Amarelo: 100% ocupado · Vermelho: superlotado (mais colaboradores do que boxes).")
+    st.caption("Verde: com colaborador (ocupado) · Vermelho: sem ninguém (0 ocupados).")
 
     cab_h = ['<th class="h-nome">Local (Boxes)</th>']
     for _, h_min, rot in HORAS_EIXO:
@@ -1964,16 +1979,8 @@ def render_tela_guiches():
                 or (modo_visao == "Por Intervalo de Hora" and ini_sel_min <= h_min <= fim_sel_min)
             )
             cls_sel = " hc-sel" if destacada else ""
-            if qtd == 0:
-                cls_cor = "hc-zero"
-            elif qtd < cap:
-                cls_cor = "hc-livre"
-            elif qtd == cap:
-                cls_cor = "hc-lotado"
-            else:
-                cls_cor = "hc-excesso"
-            dif = qtd - cap
-            status_tip = f"faltam {dif}" if dif > 0 else ("lotado" if dif == 0 else f"{abs(dif)} livre(s)")
+            cls_cor = "hc-ocupado" if qtd > 0 else "hc-livre"
+            status_tip = "ocupado" if qtd > 0 else "sem ninguém"
             tip = html.escape(f"{loc} | {rot} | {qtd}/{cap} ({status_tip})")
             tds.append(f'<td class="{cls_cor}{cls_sel}" title="{tip}">{qtd}</td>')
         linhas_h.append(f'<tr>{"".join(tds)}</tr>')
