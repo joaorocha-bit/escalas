@@ -1200,7 +1200,7 @@ def render_tela_inicio():
             '<div class="menu-card">'
             '<h3>🖥️ Ocupação Guichês</h3>'
             '<p>Painel de visualização da ocupação de colaborador por guichês.'
-            'Acesso somente para administradores.</p>'
+            ' Acesso somente para administradores.</p>'
             '</div>',
             unsafe_allow_html=True,
         )
