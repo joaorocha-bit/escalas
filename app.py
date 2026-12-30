@@ -1184,8 +1184,8 @@ def render_tela_inicio():
         st.markdown(
             '<div class="menu-card">'
             '<h3>📅 Escala</h3>'
-            '<p>Consulte sua escala mensal e semanal com horários de entrada e saída. '
-            'Acesso protegido por matrícula e senha individual (ou login administrativo).</p>'
+            '<p>Painel para consulta da sua escala mensal. '
+            'Acesso protegido por matrícula e senha individual.</p>'
             '</div>',
             unsafe_allow_html=True,
         )
@@ -1199,8 +1199,8 @@ def render_tela_inicio():
         st.markdown(
             '<div class="menu-card">'
             '<h3>🖥️ Ocupação Guichês</h3>'
-            '<p>Visualize cada guichê/box por setor com base nas capacidades da aba Contagem Box '
-            'e na escala do dia — por hora, intervalo de horas ou turno.</p>'
+            '<p>Painel de visualização da ocupação de colaborador por guichês.'
+            'Acesso somente para administradores.</p>'
             '</div>',
             unsafe_allow_html=True,
         )
