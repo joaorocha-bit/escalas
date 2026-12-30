@@ -129,6 +129,10 @@ def _normalizar_matricula(valor) -> str:
     return txt.lower()
 
 
+def _comparar_seguro(valor: str, esperado: str) -> bool:
+    return hmac.compare_digest(valor.encode("utf-8"), esperado.encode("utf-8"))
+
+
 def _converter_para_int_dia(valor) -> int | None:
     if valor is None or (isinstance(valor, float) and pd.isna(valor)):
         return None
@@ -1170,6 +1174,18 @@ def _sair():
 # TELA 1: PRÉ-TELA INICIAL
 # ==============================================================================
 def render_tela_inicio():
+    auth = st.session_state.auth
+    if auth is not None:
+        _, c_pill, c_sair = st.columns([3.5, 2.3, 1.0])
+        with c_pill:
+            if auth.get("role") == "admin":
+                st.markdown('<span class="admin-pill">🛡️ Sessão ativa: Administrador</span>', unsafe_allow_html=True)
+            else:
+                st.markdown(f'<span class="user-pill">👤 Sessão ativa: {html.escape(auth["nome"])}</span>', unsafe_allow_html=True)
+        with c_sair:
+            if st.button("🚪 Sair", use_container_width=True, key="btn_sair_inicio"):
+                _sair()
+
     st.markdown(
         '<div class="home-hero">'
         '<h1>Central de Escalas &amp; Guichês</h1>'
@@ -1184,8 +1200,8 @@ def render_tela_inicio():
         st.markdown(
             '<div class="menu-card">'
             '<h3>📅 Escala</h3>'
-            '<p>Painel para consulta da sua escala mensal. '
-            'Acesso protegido por matrícula e senha individual.</p>'
+            '<p>Consulte sua escala mensal e semanal com horários de entrada e saída. '
+            'Acesso protegido por matrícula e senha individual (ou login administrativo).</p>'
             '</div>',
             unsafe_allow_html=True,
         )
@@ -1198,14 +1214,19 @@ def render_tela_inicio():
     with col_dir:
         st.markdown(
             '<div class="menu-card">'
-            '<h3>🖥️ Ocupação Guichês</h3>'
-            '<p>Painel de visualização da ocupação de colaborador por guichês.'
-            ' Acesso somente para administradores.</p>'
+            '<h3>🔒 Ocupação Guichês</h3>'
+            '<p>Visualize cada guichê/box por setor com base nas capacidades da aba Contagem Box '
+            'e na escala do dia. <strong>Acesso restrito ao administrador.</strong></p>'
             '</div>',
             unsafe_allow_html=True,
         )
-        if st.button("Acessar Ocupação Guichês", type="primary", use_container_width=True, key="btn_home_guiches"):
-            _ir_para("guiches")
+        if st.button("Acessar Ocupação Guichês (Admin)", type="primary", use_container_width=True, key="btn_home_guiches"):
+            if st.session_state.auth is not None and st.session_state.auth.get("role") == "admin":
+                _ir_para("guiches")
+            elif st.session_state.auth is not None:
+                _ir_para("guiches")
+            else:
+                _ir_para("login_guiches")
 
 
 # ==============================================================================
@@ -1214,7 +1235,7 @@ def render_tela_inicio():
 def render_tela_login_escala():
     col_voltar, _ = st.columns([1.2, 5])
     with col_voltar:
-        if st.button("⬅️ Voltar ao Início", use_container_width=True):
+        if st.button("⬅️ Voltar ao Início", use_container_width=True, key="btn_voltar_login_escala"):
             _ir_para("inicio")
 
     _, col_centro, _ = st.columns([1.2, 2.2, 1.2])
@@ -1247,7 +1268,7 @@ def render_tela_login_escala():
                     st.warning("Digite sua matrícula para continuar.")
                     return
 
-                if ident_norm == ADMIN_LOGIN:
+                if _comparar_seguro(ident_norm, ADMIN_LOGIN):
                     st.session_state.login_etapa = "senha_adm"
                     st.session_state.login_pendente = {"matricula": ADMIN_LOGIN, "nome": "Administrador"}
                     st.rerun()
@@ -1288,7 +1309,7 @@ def render_tela_login_escala():
                 st.rerun()
 
             if entrar:
-                if hmac.compare_digest(senha, ADMIN_SENHA):
+                if _comparar_seguro(senha, ADMIN_SENHA):
                     st.session_state.auth = {"role": "admin", "matricula": ADMIN_LOGIN, "nome": "Administrador"}
                     st.session_state.login_etapa = "matricula"
                     st.session_state.login_pendente = None
@@ -1356,6 +1377,45 @@ def render_tela_login_escala():
 
 
 # ==============================================================================
+# TELA 2B: LOGIN EXCLUSIVO DE ADMINISTRADOR PARA OCUPAÇÃO GUICHÊS
+# ==============================================================================
+def render_tela_login_guiches():
+    col_voltar, _ = st.columns([1.2, 5])
+    with col_voltar:
+        if st.button("⬅️ Voltar ao Início", use_container_width=True, key="btn_voltar_login_guiches"):
+            _ir_para("inicio")
+
+    _, col_centro, _ = st.columns([1.2, 2.2, 1.2])
+    with col_centro:
+        st.markdown("## 🔒 Acesso Restrito — Ocupação Guichês")
+        st.caption("Apenas o administrador pode acessar este módulo.")
+
+        if st.session_state.auth is not None and st.session_state.auth.get("role") != "admin":
+            st.warning(
+                f"Você está conectado como **{st.session_state.auth['nome']}** (colaborador). "
+                "Informe as credenciais de administrador abaixo para trocar de sessão e acessar os guichês."
+            )
+
+        with st.form("form_login_adm_guiches"):
+            login_adm = st.text_input("Login do Administrador", placeholder="adm")
+            senha_adm = st.text_input("Senha do Administrador", type="password")
+            entrar = st.form_submit_button("Entrar", type="primary", use_container_width=True)
+
+        if entrar:
+            login_norm = _normalizar_matricula(login_adm)
+            login_ok = _comparar_seguro(login_norm, ADMIN_LOGIN)
+            senha_ok = _comparar_seguro(senha_adm, ADMIN_SENHA)
+            if login_ok and senha_ok:
+                st.session_state.auth = {"role": "admin", "matricula": ADMIN_LOGIN, "nome": "Administrador"}
+                st.session_state.login_etapa = "matricula"
+                st.session_state.login_pendente = None
+                st.session_state.tela = "guiches"
+                st.rerun()
+            else:
+                st.error("Login ou senha de administrador incorretos.")
+
+
+# ==============================================================================
 # TELA 3: VISUALIZAÇÃO DE ESCALAS (ADMIN OU COLABORADOR)
 # ==============================================================================
 def render_tela_escala():
@@ -1368,7 +1428,7 @@ def render_tela_escala():
 
     t1, t2, t3, t4 = st.columns([1.2, 3.3, 1.4, 1.0])
     with t1:
-        if st.button("⬅️ Início", use_container_width=True):
+        if st.button("⬅️ Início", use_container_width=True, key="btn_inicio_escala"):
             _ir_para("inicio")
     with t2:
         if is_admin:
@@ -1383,7 +1443,7 @@ def render_tela_escala():
             carregar_aba_login.clear()
             st.rerun()
     with t4:
-        if st.button("🚪 Sair", use_container_width=True):
+        if st.button("🚪 Sair", use_container_width=True, key="btn_sair_escala"):
             _sair()
 
     try:
@@ -1537,7 +1597,7 @@ def render_tela_escala():
 
 
 # ==============================================================================
-# TELA 4: OCUPAÇÃO GUICHÊS (VERDE = OCUPADO | VERMELHO = SEM NINGUÉM)
+# TELA 4: OCUPAÇÃO GUICHÊS (EXCLUSIVO ADM | VERDE = OCUPADO | VERMELHO = VAZIO)
 # ==============================================================================
 def _render_cards_boxes_setor(
     local: str,
@@ -1615,18 +1675,38 @@ def _render_cards_boxes_setor(
 
 
 def render_tela_guiches():
-    t1, t2, t3 = st.columns([1.2, 4.1, 1.4])
+    # Bloqueio de acesso: apenas administrador pode visualizar ou carregar dados deste módulo
+    auth = st.session_state.auth
+    if auth is None:
+        _ir_para("login_guiches")
+        return
+    if auth.get("role") != "admin":
+        st.error("🔒 Acesso restrito. Apenas o administrador pode acessar o módulo **Ocupação Guichês**.")
+        c1, c2, _ = st.columns([1.4, 2.0, 3.0])
+        with c1:
+            if st.button("⬅️ Voltar ao Início", use_container_width=True, key="btn_guiches_neg_inicio"):
+                _ir_para("inicio")
+        with c2:
+            if st.button("🔑 Entrar como Administrador", type="primary", use_container_width=True, key="btn_guiches_neg_adm"):
+                _ir_para("login_guiches")
+        return
+
+    t1, t2, t3, t4 = st.columns([1.1, 3.5, 1.4, 0.9])
     with t1:
-        if st.button("⬅️ Início", use_container_width=True):
+        if st.button("⬅️ Início", use_container_width=True, key="btn_inicio_guiches"):
             _ir_para("inicio")
     with t2:
         st.markdown("### 🖥️ Ocupação de Guichês / Boxes")
+        st.markdown('<span class="admin-pill">🛡️ Acesso exclusivo do Administrador</span>', unsafe_allow_html=True)
     with t3:
         if st.button("🔄 Atualizar dados", use_container_width=True, key="btn_refresh_guiches"):
             _baixar_xlsx_bytes.clear()
             carregar_dados_planilha_meses.clear()
             carregar_abas_guiches.clear()
             st.rerun()
+    with t4:
+        if st.button("🚪 Sair", use_container_width=True, key="btn_sair_guiches"):
+            _sair()
 
     try:
         abas_meses = carregar_dados_planilha_meses(XLSX_EXPORT_URL)
@@ -2007,6 +2087,8 @@ if tela_atual == "inicio":
     render_tela_inicio()
 elif tela_atual == "login_escala":
     render_tela_login_escala()
+elif tela_atual == "login_guiches":
+    render_tela_login_guiches()
 elif tela_atual == "escala":
     render_tela_escala()
 elif tela_atual == "guiches":
